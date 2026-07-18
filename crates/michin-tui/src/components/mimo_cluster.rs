@@ -1,11 +1,9 @@
-//! MiMo cluster selector — modal overlay shown when a MiMo model is selected
-//! and no cluster has been chosen yet. Measures latency and lets the user pick.
+//! MiMo region selector — modal overlay for picking a token-plan cluster.
 
 use crossterm::event::{Event, KeyCode};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
-    prelude::Modifier,
     style::Style,
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
@@ -13,25 +11,16 @@ use ratatui::{
 
 use crate::theme::Theme;
 
-/// A MiMo cluster entry with measured latency.
 #[derive(Debug, Clone)]
 pub struct MimoClusterEntry {
     pub label: String,
     pub url: String,
-    pub latency_ms: Option<u64>,
 }
 
-/// Cluster selector overlay.
 pub struct MimoClusterSelector {
-    /// Clusters to display (with measured latencies).
     pub clusters: Vec<MimoClusterEntry>,
-    /// Whether the overlay is visible.
     pub visible: bool,
-    /// Whether latency measurement is in progress.
-    pub measuring: bool,
-    /// Currently selected index.
     selected: usize,
-    /// List state for ratatui's built-in selection highlight.
     list_state: ListState,
 }
 
@@ -40,7 +29,6 @@ impl MimoClusterSelector {
         let mut s = Self {
             clusters: Vec::new(),
             visible: false,
-            measuring: false,
             selected: 0,
             list_state: ListState::default(),
         };
@@ -48,12 +36,9 @@ impl MimoClusterSelector {
         s
     }
 
-    /// Open the selector and display the given clusters.
-    /// If `current_url` matches a cluster, it is pre-selected.
     pub fn open(&mut self, clusters: Vec<MimoClusterEntry>, current_url: Option<&str>) {
         self.clusters = clusters;
         self.visible = true;
-        self.measuring = false;
         if let Some(url) = current_url {
             if let Some(pos) = self.clusters.iter().position(|c| c.url == url) {
                 self.selected = pos;
@@ -66,16 +51,6 @@ impl MimoClusterSelector {
         self.list_state.select(Some(self.selected));
     }
 
-    /// Show the selector in "measuring" state while latencies are computed.
-    pub fn start_measuring(&mut self) {
-        self.visible = true;
-        self.measuring = true;
-        self.clusters.clear();
-        self.selected = 0;
-        self.list_state.select(Some(0));
-    }
-
-    /// Returns the currently selected cluster URL, if any.
     pub fn selected_url(&self) -> Option<&str> {
         self.clusters.get(self.selected).map(|c| c.url.as_str())
     }
@@ -118,38 +93,23 @@ impl MimoClusterSelector {
         let popup_area = centered_rect(60, 50, area);
 
         let block = Block::default()
-            .title("MiMo Cluster Selector")
+            .title("MiMo Region")
             .borders(Borders::ALL)
             .style(Style::default().bg(theme.bg))
             .border_style(Style::default().fg(theme.highlight));
 
-        if self.measuring {
-            let text = "Measuring latency to each cluster...";
-            let p = Paragraph::new(text).block(block).wrap(Wrap { trim: false });
-            frame.render_widget(p, popup_area);
-            return;
-        }
-
         if self.clusters.is_empty() {
-            let text = "No clusters available.\n\nPress Esc to close.";
+            let text = "No regions available.\n\nPress Esc to close.";
             let p = Paragraph::new(text).block(block).wrap(Wrap { trim: false });
             frame.render_widget(p, popup_area);
             return;
         }
 
-        // Build list items with latency display.
         let items: Vec<ListItem> = self
             .clusters
             .iter()
             .map(|c| {
-                let latency_str = match c.latency_ms {
-                    Some(ms) => format!("  {}ms", ms),
-                    None => "  unreachable".to_string(),
-                };
-                let line = Line::from(vec![
-                    Span::raw(format!("  {}  ", c.label)),
-                    Span::styled(latency_str, Style::default().add_modifier(Modifier::DIM)),
-                ]);
+                let line = Line::from(Span::raw(format!("  {}", c.label)));
                 ListItem::new(line)
             })
             .collect();
@@ -158,17 +118,14 @@ impl MimoClusterSelector {
             .block(block)
             .highlight_style(Style::default().fg(theme.bg).bg(theme.highlight));
 
-        // Clone the list state to work around ratatui's mutable borrow.
         let mut state = self.list_state;
         frame.render_stateful_widget(list, popup_area, &mut state);
-        // Sync back the selected index (ratatui may have updated it).
         if let Some(i) = state.selected() {
             self.selected = i;
         }
     }
 }
 
-/// Return a rectangle centered in `area` with the given width/height percentages.
 fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
     let popup_layout = Layout::default()
         .direction(Direction::Vertical)
