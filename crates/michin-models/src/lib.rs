@@ -5,6 +5,7 @@
 
 pub mod codex;
 pub mod deepseek;
+pub mod mimo_endpoints;
 pub mod openai;
 pub mod opencode;
 pub mod xiaomi;

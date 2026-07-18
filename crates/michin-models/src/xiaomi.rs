@@ -12,6 +12,8 @@
 //!
 //! Static fallback models are provided when the network is unavailable.
 
+use crate::mimo_endpoints;
+
 use michin_ai::model::{Model, ModelCompat};
 use michin_ai::types::{Api, Modality, Provider, ThinkingLevel};
 use serde::Deserialize;
@@ -87,7 +89,7 @@ fn model_modalities(id: &str) -> Vec<Modality> {
     }
 }
 
-fn model_from_entry(entry: &MiMoModelEntry) -> Option<Model> {
+fn model_from_entry(entry: &MiMoModelEntry, base_url: &str) -> Option<Model> {
     // Skip TTS models — michin only supports text generation.
     if entry.id.contains("tts") {
         return None;
@@ -102,7 +104,7 @@ fn model_from_entry(entry: &MiMoModelEntry) -> Option<Model> {
         name: display_name(&entry.id),
         api: Api::OpenAiCompletions,
         provider: Provider::XiaomiMiMo,
-        base_url: "https://api.xiaomimimo.com".into(),
+        base_url: base_url.to_string(),
         reasoning,
         thinking_level_map: reasoning_map(),
         input: model_modalities(&entry.id),
@@ -118,20 +120,8 @@ fn model_from_entry(entry: &MiMoModelEntry) -> Option<Model> {
 /// When the network is unavailable, returns an empty vec
 /// and the caller falls back to static definitions.
 pub async fn fetch_models(api_key: Option<&str>) -> Vec<Model> {
-    // Detect base URL from key prefix:
-    //   tp-* → token plan dedicated endpoint (with MIMO_BASE_URL override)
-    //   sk-* or None → pay-as-you-go
-    let base_url = if let Some(key) = api_key
-        && key.starts_with("tp-")
-    {
-        if let Ok(env_url) = std::env::var("MIMO_BASE_URL") {
-            env_url
-        } else {
-            "https://token-plan-sgp.xiaomimimo.com".to_string()
-        }
-    } else {
-        "https://api.xiaomimimo.com".to_string()
-    };
+    let base_url =
+        mimo_endpoints::resolve_base_url(api_key, std::env::var("MIMO_BASE_URL").ok().as_deref());
     let url = format!("{base_url}/v1/models");
     let mut req = reqwest::Client::new().get(url);
     if let Some(key) = api_key {
@@ -140,7 +130,11 @@ pub async fn fetch_models(api_key: Option<&str>) -> Vec<Model> {
     }
     match req.send().await {
         Ok(response) => match response.json::<MiMoModelsList>().await {
-            Ok(list) => list.data.iter().filter_map(model_from_entry).collect(),
+            Ok(list) => list
+                .data
+                .iter()
+                .filter_map(|e| model_from_entry(e, &base_url))
+                .collect(),
             Err(e) => {
                 tracing::warn!("Failed to parse MiMo models: {e}");
                 Vec::new()
@@ -170,7 +164,7 @@ fn mimo_v2_5_pro() -> Model {
         name: "MiMo V2.5 Pro".into(),
         api: Api::OpenAiCompletions,
         provider: Provider::XiaomiMiMo,
-        base_url: "https://api.xiaomimimo.com".into(),
+        base_url: mimo_endpoints::PAY_AS_YOU_GO_BASE_URL.into(),
         reasoning: true,
         thinking_level_map: reasoning_map(),
         input: vec![Modality::Text],
@@ -186,7 +180,7 @@ fn mimo_v2_pro() -> Model {
         name: "MiMo V2 Pro".into(),
         api: Api::OpenAiCompletions,
         provider: Provider::XiaomiMiMo,
-        base_url: "https://api.xiaomimimo.com".into(),
+        base_url: mimo_endpoints::PAY_AS_YOU_GO_BASE_URL.into(),
         reasoning: true,
         thinking_level_map: reasoning_map(),
         input: vec![Modality::Text],
@@ -202,7 +196,7 @@ fn mimo_v2_5() -> Model {
         name: "MiMo V2.5".into(),
         api: Api::OpenAiCompletions,
         provider: Provider::XiaomiMiMo,
-        base_url: "https://api.xiaomimimo.com".into(),
+        base_url: mimo_endpoints::PAY_AS_YOU_GO_BASE_URL.into(),
         reasoning: true,
         thinking_level_map: reasoning_map(),
         input: vec![Modality::Text, Modality::Image],
@@ -218,7 +212,7 @@ fn mimo_v2_omni() -> Model {
         name: "MiMo V2 Omni".into(),
         api: Api::OpenAiCompletions,
         provider: Provider::XiaomiMiMo,
-        base_url: "https://api.xiaomimimo.com".into(),
+        base_url: mimo_endpoints::PAY_AS_YOU_GO_BASE_URL.into(),
         reasoning: true,
         thinking_level_map: reasoning_map(),
         input: vec![Modality::Text, Modality::Image],
@@ -234,7 +228,7 @@ fn mimo_v2_flash() -> Model {
         name: "MiMo V2 Flash".into(),
         api: Api::OpenAiCompletions,
         provider: Provider::XiaomiMiMo,
-        base_url: "https://api.xiaomimimo.com".into(),
+        base_url: mimo_endpoints::PAY_AS_YOU_GO_BASE_URL.into(),
         reasoning: true,
         thinking_level_map: reasoning_map(),
         input: vec![Modality::Text],
