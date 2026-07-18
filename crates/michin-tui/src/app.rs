@@ -51,6 +51,7 @@ pub enum TuiAction {
     LoginResult {
         provider: String,
         token: String,
+        mimo_cluster_url: Option<String>,
     },
     /// Resume a specific session by ID.
     ResumeSession(String),
@@ -307,6 +308,7 @@ pub struct SettingsPayload {
     pub enter_behavior: String,
     pub max_context_window: Option<u32>,
     pub auto_escalate: bool,
+    pub mimo_cluster_url: Option<String>,
 }
 
 /// Which view is currently active.
@@ -402,6 +404,8 @@ pub struct App {
     next_config_request_id: u64,
     /// Plan mode — controlled by `/plan` and tracked for status badge.
     plan_mode: bool,
+    /// Saved MiMo cluster URL from settings (if user already selected a region).
+    mimo_cluster_url: Option<String>,
     /// True when escalation model picker is active.
     escalation_picker_active: bool,
     queued_pending_messages: VecDeque<String>,
@@ -608,6 +612,7 @@ impl App {
             pending_config_actions: HashSet::new(),
             next_config_request_id: 1,
             plan_mode: false,
+            mimo_cluster_url: settings.mimo_cluster_url,
             escalation_picker_active: false,
             queued_pending_messages: VecDeque::new(),
             quit_confirmation: false,
@@ -965,11 +970,8 @@ impl App {
                                 is_streaming: false,
                                 is_error: false,
                             });
-                            // For MiMo models without a selected cluster, show
-                            // the cluster selector so the user can pick an endpoint.
-                            if is_xiaomi_and_cluster_needed {
+                            if is_xiaomi_and_cluster_needed && self.mimo_cluster_url.is_none() {
                                 let _ = self.action_tx.send(TuiAction::ShowMimoClusters);
-                                self.mimo_cluster_selector.start_measuring();
                             }
                         }
                         self.model_selector.hide();
@@ -1129,6 +1131,7 @@ impl App {
                             .selected_url()
                             .map(|s| s.to_string())
                         {
+                            self.mimo_cluster_url = Some(url.clone());
                             let _ = self.action_tx.send(TuiAction::SelectMimoCluster { url });
                         }
                         self.mimo_cluster_selector.close();
@@ -1214,16 +1217,16 @@ impl App {
             let _ = login.handle_event(event);
             if login.is_done() {
                 if !login.is_cancelled()
-                    && let Some((provider, token)) = login.take_result()
+                    && let Some((provider, token, mimo_cluster_url)) = login.take_result()
                 {
                     if token == "oauth" {
-                        // Subscription provider: trigger OAuth flow in action handler.
-                        // The action handler will show progress messages.
                         let _ = self.action_tx.send(TuiAction::StartCodexOAuth);
                     } else {
-                        let _ = self
-                            .action_tx
-                            .send(TuiAction::LoginResult { provider, token });
+                        let _ = self.action_tx.send(TuiAction::LoginResult {
+                            provider,
+                            token,
+                            mimo_cluster_url,
+                        });
                         self.chat.add_message(ChatMessage {
                             role: ChatRole::System,
                             text: "Token saved successfully.".into(),

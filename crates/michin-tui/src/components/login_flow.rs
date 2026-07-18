@@ -13,6 +13,8 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph},
 };
 
+use michin_models::mimo_endpoints;
+
 use crate::components::{Action, Component};
 use crate::theme::Theme;
 
@@ -41,6 +43,8 @@ enum LoginStep {
     Provider,
     /// Entering the token/key.
     TokenInput,
+    /// Selecting the MiMo token-plan region.
+    RegionSelect,
 }
 
 /// Login flow component — renders selection lists and input prompts.
@@ -55,8 +59,10 @@ pub struct LoginFlow {
     token_input: String,
     token_cursor: usize,
     done: bool,
-    result: Option<(String, String)>, // (provider_id, token)
+    result: Option<(String, String, Option<String>)>, // (provider_id, token, mimo_cluster_url)
     cancelled: bool,
+    regions: Vec<(String, String)>,
+    selected_region: usize,
 }
 
 impl LoginFlow {
@@ -84,6 +90,8 @@ impl LoginFlow {
             done: false,
             result: None,
             cancelled: false,
+            regions: Vec::new(),
+            selected_region: 0,
         }
     }
 
@@ -95,7 +103,7 @@ impl LoginFlow {
         self.cancelled
     }
 
-    pub fn take_result(&mut self) -> Option<(String, String)> {
+    pub fn take_result(&mut self) -> Option<(String, String, Option<String>)> {
         self.result.take()
     }
 
@@ -138,6 +146,9 @@ impl LoginFlow {
             LoginStep::Provider => {
                 self.selected_provider = self.selected_provider.saturating_sub(1);
             }
+            LoginStep::RegionSelect => {
+                self.selected_region = self.selected_region.saturating_sub(1);
+            }
             _ => {}
         }
     }
@@ -151,6 +162,10 @@ impl LoginFlow {
             LoginStep::Provider => {
                 let max = self.filtered_providers.len().saturating_sub(1);
                 self.selected_provider = (self.selected_provider + 1).min(max);
+            }
+            LoginStep::RegionSelect => {
+                let max = self.regions.len().saturating_sub(1);
+                self.selected_region = (self.selected_region + 1).min(max);
             }
             _ => {}
         }
@@ -169,7 +184,7 @@ impl LoginFlow {
                     if provider.auth_type == AuthType::Subscription {
                         // Subscription providers use OAuth — no manual token input.
                         // Use sentinel value "oauth" to signal the App to start OAuth.
-                        self.result = Some((provider.id.clone(), "oauth".into()));
+                        self.result = Some((provider.id.clone(), "oauth".into(), None));
                         self.done = true;
                     } else {
                         // API key providers: open browser, then prompt for token.
@@ -184,7 +199,34 @@ impl LoginFlow {
                 if let Some(provider) = filtered.get(self.selected_provider) {
                     let token = self.token_input.trim().to_string();
                     if !token.is_empty() {
-                        self.result = Some((provider.id.clone(), token));
+                        if provider.id == "xiaomi" && mimo_endpoints::is_token_plan_key(&token) {
+                            self.regions = mimo_endpoints::TOKEN_PLAN_REGIONS
+                                .iter()
+                                .map(|(region, url)| {
+                                    (
+                                        mimo_endpoints::region_display_name(region).to_string(),
+                                        url.to_string(),
+                                    )
+                                })
+                                .collect();
+                            self.selected_region = 0;
+                            self.step = LoginStep::RegionSelect;
+                        } else {
+                            self.result = Some((provider.id.clone(), token, None));
+                            self.done = true;
+                        }
+                    }
+                }
+            }
+            LoginStep::RegionSelect => {
+                if let Some((_label, url)) = self.regions.get(self.selected_region) {
+                    let filtered = self.current_filtered();
+                    if let Some(provider) = filtered.get(self.selected_provider) {
+                        self.result = Some((
+                            provider.id.clone(),
+                            self.token_input.trim().to_string(),
+                            Some(url.clone()),
+                        ));
                         self.done = true;
                     }
                 }
@@ -206,6 +248,11 @@ impl LoginFlow {
                 self.token_input.clear();
                 self.token_cursor = 0;
                 self.step = LoginStep::Provider;
+            }
+            LoginStep::RegionSelect => {
+                self.regions.clear();
+                self.selected_region = 0;
+                self.step = LoginStep::TokenInput;
             }
         }
     }
@@ -261,6 +308,7 @@ impl Component for LoginFlow {
                 LoginStep::AuthType => " Login — choose auth type ",
                 LoginStep::Provider => " Login — choose provider ",
                 LoginStep::TokenInput => " Login — enter token ",
+                LoginStep::RegionSelect => " Select MiMo Region ",
             })
             .title_style(Style::default().fg(self.theme.accent));
 
@@ -271,6 +319,7 @@ impl Component for LoginFlow {
             LoginStep::AuthType => self.render_auth_types(inner, frame),
             LoginStep::Provider => self.render_providers(inner, frame),
             LoginStep::TokenInput => self.render_token_input(inner, frame),
+            LoginStep::RegionSelect => self.render_region_select(inner, frame),
         }
     }
 
@@ -554,6 +603,60 @@ impl LoginFlow {
         let help = Paragraph::new("Paste with Ctrl+Shift+V or Cmd+V")
             .style(Style::default().fg(self.theme.dim));
         frame.render_widget(help, chunks[3]);
+    }
+
+    fn render_region_select(&mut self, area: Rect, frame: &mut Frame) {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(2),
+                Constraint::Min(3),
+                Constraint::Length(1),
+            ])
+            .split(area);
+
+        let plan_info = vec![
+            Line::from(Span::styled(
+                "Token Plan (tp-*)",
+                Style::default().fg(self.theme.warning),
+            )),
+            Line::from(Span::styled(
+                "↑↓ to move, Enter to select, Esc to go back",
+                Style::default().fg(self.theme.dim),
+            )),
+        ];
+        let para = Paragraph::new(Text::from(plan_info));
+        frame.render_widget(para, chunks[0]);
+
+        let lines: Vec<Line> = self
+            .regions
+            .iter()
+            .enumerate()
+            .map(|(i, (label, _))| {
+                let prefix = if i == self.selected_region {
+                    "→ "
+                } else {
+                    "  "
+                };
+                let style = if i == self.selected_region {
+                    Style::default().fg(self.theme.accent)
+                } else {
+                    Style::default().fg(self.theme.fg)
+                };
+                Line::from(vec![Span::styled(format!("{prefix}{label}"), style)])
+            })
+            .collect();
+
+        let para = Paragraph::new(Text::from(lines));
+        frame.render_widget(para, chunks[1]);
+
+        if let Some((_, url)) = self.regions.get(self.selected_region) {
+            let url_line = Paragraph::new(Line::from(Span::styled(
+                url.as_str(),
+                Style::default().fg(self.theme.dim),
+            )));
+            frame.render_widget(url_line, chunks[2]);
+        }
     }
 }
 

@@ -497,6 +497,7 @@ pub async fn run_tui(
             enter_behavior: persisted.enter_behavior,
             max_context_window: persisted.max_context_window,
             auto_escalate: persisted.auto_escalate,
+            mimo_cluster_url: persisted.mimo_cluster_url.clone(),
         },
         model_entries,
         persisted.favorite_models.clone(),
@@ -1166,7 +1167,11 @@ async fn handle_tui_action(
                 }
             }
         }
-        TuiAction::LoginResult { provider, token } => {
+        TuiAction::LoginResult {
+            provider,
+            token,
+            mimo_cluster_url,
+        } => {
             // Save token.
             match crate::config::load_auth(None).await {
                 Ok(mut auth) => {
@@ -1175,6 +1180,14 @@ async fn handle_tui_action(
                         let _ =
                             event_tx.send(TuiEvent::Error(format!("Failed to save token: {e}")));
                         return;
+                    }
+                    if let Some(cluster_url) = mimo_cluster_url {
+                        let mut s = crate::settings::load_settings().await;
+                        s.mimo_cluster_url = Some(cluster_url.clone());
+                        crate::settings::save_settings(&s).await.ok();
+                        if let Some(agent) = agent_cell.read().await.clone() {
+                            agent.set_mimo_base_url(&cluster_url);
+                        }
                     }
                     if let Some(agent) = agent_cell.read().await.clone()
                         && let Some(provider_kind) = provider_from_string(&provider)
@@ -1773,22 +1786,11 @@ async fn handle_tui_action(
             });
         }
         TuiAction::ShowMimoClusters => {
-            // Measure latencies and send results back to TUI.
-            // Always show the modal — the user may want to switch clusters.
-            // Use the stored API key to filter clusters (token-plan keys only
-            // work on their assigned region).
-            let api_key = if let Some(agent) = agent_cell.read().await.clone() {
-                agent.provider_key(Provider::XiaomiMiMo).unwrap_or_default()
-            } else {
-                String::new()
-            };
-            let clusters = crate::mimo_cluster::measure_cluster_latencies(&api_key).await;
-            let entries: Vec<MimoClusterEntry> = clusters
+            let entries: Vec<MimoClusterEntry> = crate::mimo_cluster::available_regions()
                 .into_iter()
                 .map(|c| MimoClusterEntry {
                     label: c.label,
                     url: c.url,
-                    latency_ms: c.latency_ms,
                 })
                 .collect();
             let s = crate::settings::load_settings().await;
