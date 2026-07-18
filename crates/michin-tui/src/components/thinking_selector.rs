@@ -16,6 +16,7 @@ use crate::theme::Theme;
 pub struct ThinkingLevelEntry {
     pub id: String,
     pub label: String,
+    pub detail: Option<String>,
 }
 
 /// Thinking level selector overlay component.
@@ -79,6 +80,11 @@ impl ThinkingSelector {
         self.levels.get(self.selected).map(|e| e.id.as_str())
     }
 
+    /// Get all available levels.
+    pub fn levels(&self) -> &[ThinkingLevelEntry] {
+        &self.levels
+    }
+
     /// Move selection up.
     pub fn select_up(&mut self) {
         if self.levels.is_empty() {
@@ -135,7 +141,10 @@ impl ThinkingSelector {
             .levels
             .iter()
             .map(|entry| {
-                let label = format!("  {:8}  {}", entry.id, entry.label);
+                let label = match &entry.detail {
+                    Some(detail) => format!("  {:8}  {} {}", entry.id, entry.label, detail),
+                    None => format!("  {:8}  {}", entry.id, entry.label),
+                };
                 ListItem::new(Span::raw(label))
             })
             .collect();

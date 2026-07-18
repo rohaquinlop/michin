@@ -236,7 +236,7 @@ pub enum TuiEvent {
     },
     /// Valid thinking levels for the current model.
     ThinkingLevels {
-        levels: Vec<String>,
+        levels: Vec<crate::components::thinking_selector::ThinkingLevelEntry>,
         current: String,
         /// When true, keep the selector visible after updating entries
         /// (used after model switch with unknown thinking level).
@@ -1606,8 +1606,9 @@ impl App {
                 let help_text = [
                     "Slash commands:",
                     "  /model          Open model picker (available models)",
-                    "  /thinking [lvl] Open selector or set thinking level (off/enabled/minimal/low/medium/high/xhigh)",
-                    "  /effort [lvl]   Alias for /thinking",
+                    "  /thinking [lvl] Set thinking effort level",
+                    "  /effort [lvl]   Show/set thinking effort level per provider",
+                    "  /show-thinking [on|off] Toggle thinking block visibility",
                     "  /plan           Toggle plan mode (explore/analyze without changing source code)",
                     "  /caveman [lvl]  Open selector or set caveman level (off/lite/full/ultra/wenyan-lite/wenyan-full/wenyan-ultra)",
                     "  /clear          Clear the chat display",
@@ -1720,6 +1721,28 @@ impl App {
                 if arg.is_empty() {
                     // No arg — open the modal selector.
                     if self.thinking_selector.has_levels() {
+                        // Show available levels in chat.
+                        let levels = self.thinking_selector.levels();
+                        if !levels.is_empty() {
+                            let mut rows = vec![format!(
+                                "Available thinking levels for {}:",
+                                self.status.model
+                            )];
+                            for entry in levels {
+                                let detail = match &entry.detail {
+                                    Some(d) => format!(" {d}"),
+                                    None => String::new(),
+                                };
+                                rows.push(format!("  {:8} — {}{}", entry.id, entry.label, detail));
+                            }
+                            self.chat.add_message(ChatMessage {
+                                role: ChatRole::System,
+                                text: rows.join("\n"),
+                                tool_call_id: None,
+                                is_streaming: false,
+                                is_error: false,
+                            });
+                        }
                         self.thinking_selector.visible = true;
                     } else {
                         // Ask the handler for valid levels.
@@ -1752,6 +1775,44 @@ impl App {
                         is_error: false,
                     });
                 }
+            }
+            "show-thinking" => {
+                let new_state = match arg {
+                    "on" => true,
+                    "off" => false,
+                    "" => !self.show_thinking,
+                    _ => {
+                        self.chat.add_message(ChatMessage {
+                            role: ChatRole::System,
+                            text: "Usage: /think [on|off]".into(),
+                            tool_call_id: None,
+                            is_streaming: false,
+                            is_error: false,
+                        });
+                        return;
+                    }
+                };
+                self.show_thinking = new_state;
+                let state_text = if new_state { "on" } else { "off" };
+                let view = self.settings_selector.current_view();
+                let _ = self.action_tx.send(TuiAction::UpdateSettings {
+                    steering_mode: view.steering_mode,
+                    follow_up_mode: view.follow_up_mode,
+                    transport_preference: view.transport_preference,
+                    show_thinking: new_state,
+                    show_tool_diffs: view.show_tool_diffs,
+                    tool_progress_hz: view.tool_progress_hz,
+                    enter_behavior: view.enter_behavior,
+                    max_context_window: view.max_context_window,
+                    auto_escalate: view.auto_escalate,
+                });
+                self.chat.add_message(ChatMessage {
+                    role: ChatRole::System,
+                    text: format!("Thinking blocks: {state_text}"),
+                    tool_call_id: None,
+                    is_streaming: false,
+                    is_error: false,
+                });
             }
             "clear" => {
                 self.chat.clear_messages();
@@ -2436,23 +2497,7 @@ impl App {
             } => {
                 self.status.thinking = current.clone();
                 let was_visible = self.thinking_selector.visible;
-                let entries = levels
-                    .into_iter()
-                    .map(|id| {
-                        let label = match id.as_str() {
-                            "off" => "Disabled".to_string(),
-                            "enabled" => "Enabled".to_string(),
-                            "minimal" => "Minimal".to_string(),
-                            "low" => "Low".to_string(),
-                            "medium" => "Medium".to_string(),
-                            "high" => "High".to_string(),
-                            "xhigh" => "X-High (Max)".to_string(),
-                            _ => id.clone(),
-                        };
-                        crate::components::thinking_selector::ThinkingLevelEntry { id, label }
-                    })
-                    .collect::<Vec<_>>();
-                self.thinking_selector.show(entries, Some(&current));
+                self.thinking_selector.show(levels, Some(&current));
                 // Keep selector visible if it was already open or explicitly requested.
                 if !show_selector && !was_visible {
                     self.thinking_selector.hide();

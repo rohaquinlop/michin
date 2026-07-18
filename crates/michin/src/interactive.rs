@@ -378,11 +378,15 @@ pub async fn run_tui(
         },
         CommandEntry {
             name: "thinking".into(),
-            description: "Set thinking level (off/minimal/low/medium/high/xhigh)".into(),
+            description: "Set thinking effort level".into(),
         },
         CommandEntry {
             name: "effort".into(),
-            description: "Alias for /thinking".into(),
+            description: "Show/set thinking effort level per provider".into(),
+        },
+        CommandEntry {
+            name: "show-thinking".into(),
+            description: "Toggle thinking block visibility (on/off)".into(),
         },
         CommandEntry {
             name: "plan".into(),
@@ -652,8 +656,12 @@ fn parse_thinking_level(level: &str) -> michin_ai::ThinkingLevel {
     }
 }
 
-/// Compute the list of valid thinking level strings for a model.
-fn compute_valid_thinking_levels(model: &michin_ai::Model) -> Vec<String> {
+/// Compute the list of valid thinking levels for a model with display metadata.
+fn compute_valid_thinking_levels(
+    model: &michin_ai::Model,
+) -> Vec<michin_tui::components::thinking_selector::ThinkingLevelEntry> {
+    use michin_tui::components::thinking_selector::ThinkingLevelEntry;
+
     let all_levels: &[(&str, michin_ai::ThinkingLevel)] = &[
         ("off", michin_ai::ThinkingLevel::Off),
         ("minimal", michin_ai::ThinkingLevel::Minimal),
@@ -662,23 +670,60 @@ fn compute_valid_thinking_levels(model: &michin_ai::Model) -> Vec<String> {
         ("high", michin_ai::ThinkingLevel::High),
         ("xhigh", michin_ai::ThinkingLevel::XHigh),
     ];
+
+    let is_binary = model.provider == michin_ai::Provider::XiaomiMiMo;
+
     // Deduplicate by the actual param value sent to the provider.
     // For binary-thinking providers (like MiMo), all non-Off levels
     // share the same param, so only one non-Off entry appears.
     let mut seen_params: std::collections::HashSet<Option<String>> =
         std::collections::HashSet::new();
-    all_levels
-        .iter()
-        .filter_map(|(_name, level)| {
-            if *level == michin_ai::ThinkingLevel::Off {
-                // Always include Off.
-                seen_params.insert(None);
-                return Some("off".to_string());
+    let mut result: Vec<ThinkingLevelEntry> = Vec::new();
+
+    for (name, level) in all_levels {
+        if *level == michin_ai::ThinkingLevel::Off {
+            if seen_params.insert(None) {
+                result.push(ThinkingLevelEntry {
+                    id: "off".to_string(),
+                    label: "Disabled".to_string(),
+                    detail: None,
+                });
             }
-            let param = model.thinking_param(*level);
-            param.filter(|p| seen_params.insert(Some(p.clone())))
-        })
-        .collect()
+            continue;
+        }
+        let param = model.thinking_param(*level);
+        if let Some(p) = param
+            && seen_params.insert(Some(p.clone()))
+        {
+            let (label, detail) = if is_binary {
+                (
+                    "Enabled".to_string(),
+                    Some("(binary on/off for MiMo)".to_string()),
+                )
+            } else {
+                let label = match *name {
+                    "minimal" => "Minimal",
+                    "low" => "Low",
+                    "medium" => "Medium",
+                    "high" => "High",
+                    "xhigh" => "X-High (Max)",
+                    _ => name,
+                };
+                (label.to_string(), None)
+            };
+            result.push(ThinkingLevelEntry {
+                id: if is_binary {
+                    "enabled".to_string()
+                } else {
+                    name.to_string()
+                },
+                label,
+                detail,
+            });
+        }
+    }
+
+    result
 }
 
 /// Convert a ThinkingLevel to its string representation.
@@ -700,17 +745,16 @@ fn thinking_level_to_string(level: michin_ai::ThinkingLevel) -> String {
 fn normalize_thinking_level(
     model: &michin_ai::Model,
     level: michin_ai::ThinkingLevel,
-    valid_levels: &[String],
+    valid_levels: &[michin_tui::components::thinking_selector::ThinkingLevelEntry],
 ) -> String {
     let generic = thinking_level_to_string(level);
-    if valid_levels.contains(&generic) {
+    if valid_levels.iter().any(|e| e.id == generic) {
         return generic;
     }
     // Try to find a matching provider param in the valid levels.
-    // Deduplicate by param value for binary-thinking providers (MiMo).
     let param = model.thinking_param(level);
     if let Some(p) = param
-        && valid_levels.contains(&p)
+        && valid_levels.iter().any(|e| e.id == p)
     {
         return p;
     }
@@ -1310,13 +1354,13 @@ async fn handle_tui_action(
                         }
                     }
                 };
-                let is_valid = levels.contains(&saved_thinking);
+                let is_valid = levels.iter().any(|e| e.id == saved_thinking);
                 let normalized_saved = if is_valid {
                     Some(saved_thinking.clone())
                 } else {
                     let tl = parse_thinking_level(&saved_thinking);
                     let param = m.thinking_param(tl);
-                    param.and_then(|p| levels.iter().find(|l| **l == p).cloned())
+                    param.and_then(|p| levels.iter().find(|e| e.id == p).map(|e| e.id.clone()))
                 };
                 let show_thinking_selector = normalized_saved.is_none();
                 let current_thinking = match normalized_saved {
@@ -1901,13 +1945,15 @@ async fn handle_tui_action(
                             let levels = compute_valid_thinking_levels(&m);
                             let saved_thinking =
                                 sess.thinking.clone().unwrap_or_else(|| "off".to_string());
-                            let is_valid = levels.contains(&saved_thinking);
+                            let is_valid = levels.iter().any(|e| e.id == saved_thinking);
                             let normalized = if is_valid {
                                 Some(saved_thinking.clone())
                             } else {
                                 let tl = parse_thinking_level(&saved_thinking);
                                 let param = m.thinking_param(tl);
-                                param.and_then(|p| levels.iter().find(|l| **l == p).cloned())
+                                param.and_then(|p| {
+                                    levels.iter().find(|e| e.id == p).map(|e| e.id.clone())
+                                })
                             };
                             let current_thinking = normalized.as_deref().unwrap_or("off");
                             let show_selector = normalized.is_none();
@@ -1972,13 +2018,15 @@ async fn handle_tui_action(
                             let levels = compute_valid_thinking_levels(&m);
                             let saved_thinking =
                                 sess.thinking.clone().unwrap_or_else(|| "off".to_string());
-                            let is_valid = levels.contains(&saved_thinking);
+                            let is_valid = levels.iter().any(|e| e.id == saved_thinking);
                             let normalized = if is_valid {
                                 Some(saved_thinking.clone())
                             } else {
                                 let tl = parse_thinking_level(&saved_thinking);
                                 let param = m.thinking_param(tl);
-                                param.and_then(|p| levels.iter().find(|l| **l == p).cloned())
+                                param.and_then(|p| {
+                                    levels.iter().find(|e| e.id == p).map(|e| e.id.clone())
+                                })
                             };
                             let current_thinking = normalized.as_deref().unwrap_or("off");
                             let show_selector = normalized.is_none();

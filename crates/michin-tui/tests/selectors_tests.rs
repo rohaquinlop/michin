@@ -10,14 +10,17 @@ mod thinking_selector {
             ThinkingLevelEntry {
                 id: "off".into(),
                 label: "Disabled".into(),
+                detail: None,
             },
             ThinkingLevelEntry {
                 id: "high".into(),
                 label: "High".into(),
+                detail: None,
             },
             ThinkingLevelEntry {
                 id: "xhigh".into(),
                 label: "X-High (Max)".into(),
+                detail: None,
             },
         ]
     }
