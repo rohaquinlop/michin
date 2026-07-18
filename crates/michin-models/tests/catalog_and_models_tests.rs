@@ -103,3 +103,56 @@ mod deepseek_models {
         }
     }
 }
+
+mod xiaomi_models {
+    use michin_ai::{Provider, ThinkingLevel};
+    use michin_models::xiaomi;
+
+    #[test]
+    fn test_all_models_valid() {
+        for m in xiaomi::models() {
+            assert!(!m.id.is_empty());
+            assert_eq!(m.provider, Provider::XiaomiMiMo);
+            assert_eq!(m.base_url, "https://api.xiaomimimo.com");
+            assert!(m.context_window > 0);
+            assert!(m.max_tokens > 0);
+        }
+    }
+
+    #[test]
+    fn test_all_have_reasoning() {
+        for m in xiaomi::models() {
+            assert!(
+                m.reasoning,
+                "{}: MiMo models must have reasoning = true",
+                m.id
+            );
+            assert!(
+                m.requires_reasoning_on_replay(),
+                "{}: MiMo models must require reasoning on replay",
+                m.id
+            );
+        }
+    }
+
+    #[test]
+    fn test_all_have_thinking_map() {
+        for m in xiaomi::models() {
+            assert!(
+                m.thinking_param(ThinkingLevel::Off).is_none(),
+                "{}: Off should be None",
+                m.id
+            );
+            assert!(
+                m.thinking_param(ThinkingLevel::High).is_some(),
+                "{}: High should have a value",
+                m.id
+            );
+            assert!(
+                m.thinking_param(ThinkingLevel::Medium).is_some(),
+                "{}: Medium should have a value",
+                m.id
+            );
+        }
+    }
+}

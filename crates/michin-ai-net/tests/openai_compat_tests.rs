@@ -979,3 +979,80 @@ fn deepseek_empty_message_skipped() {
     assert_eq!(c["reasoning_content"], json!(""));
     assert_eq!(c["content"], json!(""));
 }
+
+#[test]
+fn mimo_tool_only_message_has_reasoning_content() {
+    let model = mimo_model();
+    let msg = Message::Assistant {
+        content: vec![ContentBlock::ToolCall {
+            id: "call_1".into(),
+            name: "read".into(),
+            arguments: json!({"path": "Cargo.toml"}),
+        }],
+        api: Some(Api::OpenAiCompletions),
+        provider: Some(Provider::XiaomiMiMo),
+        model: Some("mimo-v2.5-pro".into()),
+        usage: None,
+        stop_reason: Some(StopReason::ToolUse),
+        error_message: None,
+        timestamp: 1,
+    };
+
+    let converted = convert_message(&model, &msg).expect("assistant converts");
+    assert_eq!(
+        converted["reasoning_content"],
+        json!(""),
+        "MiMo tool-only message must set reasoning_content to empty string"
+    );
+    assert!(converted["tool_calls"].as_array().is_some());
+}
+
+#[test]
+fn mimo_no_reasoning_content_when_no_thinking_blocks() {
+    let model = mimo_model();
+    let msg = Message::Assistant {
+        content: vec![ContentBlock::text("Plain answer without reasoning.")],
+        api: Some(Api::OpenAiCompletions),
+        provider: Some(Provider::XiaomiMiMo),
+        model: Some("mimo-v2.5-pro".into()),
+        usage: None,
+        stop_reason: Some(StopReason::Stop),
+        error_message: None,
+        timestamp: 1,
+    };
+
+    let converted = convert_message(&model, &msg).expect("assistant converts");
+    assert_eq!(
+        converted["reasoning_content"],
+        json!(""),
+        "MiMo without thinking blocks must still set reasoning_content to empty string"
+    );
+    assert_eq!(
+        converted["content"],
+        json!("Plain answer without reasoning.")
+    );
+}
+
+#[test]
+fn mimo_empty_message_still_emitted() {
+    let model = mimo_model();
+    let msg = Message::Assistant {
+        content: vec![],
+        api: Some(Api::OpenAiCompletions),
+        provider: Some(Provider::XiaomiMiMo),
+        model: Some("mimo-v2.5-pro".into()),
+        usage: None,
+        stop_reason: None,
+        error_message: None,
+        timestamp: 1,
+    };
+
+    let converted = convert_message(&model, &msg);
+    assert!(
+        converted.is_some(),
+        "MiMo empty assistant should still be emitted with reasoning_content: \"\""
+    );
+    let c = converted.unwrap();
+    assert_eq!(c["reasoning_content"], json!(""));
+    assert_eq!(c["content"], json!(""));
+}

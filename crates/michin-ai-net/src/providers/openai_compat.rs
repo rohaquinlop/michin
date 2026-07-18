@@ -517,11 +517,10 @@ pub fn convert_message(model: &Model, msg: &Message) -> Option<Value> {
             //   JSON shape and byte-stable prefix cache. DeepSeek's prefix
             //   cache keys on JSON field presence/absence, so omitting the
             //   field on some messages causes cache misses.
-            // - MiMo: must send actual reasoning_content when thinking is
-            //   enabled and tool calls are present in history, otherwise the
-            //   API returns 400. MiMo's SWA-based prefix cache handles the
-            //   extra payload efficiently (93%+ cache hit rates).
-            //   See: platform.xiaomimimo.com/docs/en-US/usage-guide/passing-back-reasoning_content
+            // - MiMo: always emit reasoning_content on assistant messages.
+            //   Omitting the field when thinking is enabled and tool calls are
+            //   in history causes HTTP 400. Always emitting also maintains
+            //   byte-stable prefix cache keys.
             // - OpenAI/OpenCode: send actual thinking blocks (these providers
             //   don't return reasoning_content, so this path is rarely hit).
             let thinking_blocks: Vec<&str> = content
@@ -534,14 +533,28 @@ pub fn convert_message(model: &Model, msg: &Message) -> Option<Value> {
 
             let is_deepseek =
                 matches!(model.compat.thinking_format, Some(ThinkingFormat::DeepSeek));
+            let is_mimo = matches!(
+                model.compat.thinking_format,
+                Some(ThinkingFormat::XiaomiMiMo)
+            );
 
             if is_deepseek {
                 // DeepSeek: always emit empty reasoning_content on assistant
                 // messages for consistent JSON shape and byte-stable prefix cache.
                 msg_json["reasoning_content"] = json!("");
                 has_content = true;
+            } else if is_mimo {
+                // MiMo: always emit reasoning_content on assistant messages.
+                // Omitting the field when thinking is enabled and tool calls are
+                // in history causes HTTP 400. Always emitting also maintains
+                // byte-stable prefix cache keys.
+                if !thinking_blocks.is_empty() {
+                    msg_json["reasoning_content"] = json!(thinking_blocks.join("\n\n"));
+                } else {
+                    msg_json["reasoning_content"] = json!("");
+                }
+                has_content = true;
             } else if !thinking_blocks.is_empty() {
-                // MiMo / OpenAI / OpenCode: send actual thinking content.
                 msg_json["reasoning_content"] = json!(thinking_blocks.join("\n\n"));
                 has_content = true;
             }

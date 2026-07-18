@@ -124,9 +124,9 @@ Four providers, two implementations:
 
 | Flag                                      | Purpose                                                            |
 | ----------------------------------------- | ------------------------------------------------------------------ |
-| `thinking_format`                         | `"openai"` (reasoning_effort) vs `"deepseek"` (thinking: { type }) |
+| `thinking_format`                         | `"openai"` (reasoning_effort) vs `"deepseek"` (thinking: { type }) vs `"xiaomi"` (binary on/off) |
 | `supports_developer_role`                 | o-series models need `developer` instead of `system`               |
-| `requires_reasoning_content_on_assistant` | DeepSeek needs empty `reasoning_content` on replayed messages      |
+| `requires_assistant_after_tool_result`    | Deprecated — false for all providers                               |
 | `max_tokens_field`                        | `max_completion_tokens` vs `max_tokens`                            |
 
 ### Codex Transport Notes
