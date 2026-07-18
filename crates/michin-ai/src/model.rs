@@ -71,7 +71,7 @@ impl ModelCompat {
         Self {
             thinking_format: Some(ThinkingFormat::DeepSeek),
             supports_usage_in_streaming: true,
-            requires_assistant_after_tool_result: true,
+            requires_assistant_after_tool_result: false,
             max_tokens_field: Some(MaxTokensField::MaxTokens),
             ..Default::default()
         }

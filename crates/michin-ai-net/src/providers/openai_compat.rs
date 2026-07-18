@@ -21,6 +21,7 @@ use michin_ai::provider::{EventStream, Provider};
 use michin_ai::types::{
     ContentBlock, Context, Message, SimpleStreamOptions, StopReason, StreamOptions, Usage,
 };
+use michin_models::mimo_endpoints;
 
 /// The single OpenAI-compatible provider.
 pub struct OpenAiCompatProvider {
@@ -240,21 +241,12 @@ pub fn api_key_env(provider: michin_ai::types::Provider) -> &'static str {
 }
 
 fn resolve_mimo_base_url(api_key: &str, override_url: &RwLock<Option<String>>) -> String {
-    // 1. User-selected cluster override (from latency test modal).
-    //    Always honored regardless of key prefix.
-    if let Ok(Some(url)) = override_url.read().map(|u| u.clone()) {
-        return url;
-    }
-    // 2. MIMO_BASE_URL env var.
-    if let Ok(url) = std::env::var("MIMO_BASE_URL") {
-        return url;
-    }
-    // 3. Key-prefix-based default.
-    if api_key.starts_with("tp-") {
-        "https://token-plan-sgp.xiaomimimo.com".to_string()
-    } else {
-        "https://api.xiaomimimo.com".to_string()
-    }
+    let user_override = override_url.read().ok().and_then(|u| u.clone());
+    let env_override = std::env::var("MIMO_BASE_URL").ok();
+    mimo_endpoints::resolve_base_url(
+        Some(api_key),
+        user_override.as_deref().or(env_override.as_deref()),
+    )
 }
 
 /// Build the OpenAI-compatible JSON request body.
@@ -521,12 +513,10 @@ pub fn convert_message(model: &Model, msg: &Message) -> Option<Value> {
             }
 
             // Reasoning content on replay:
-            // - DeepSeek: only set `reasoning_content: ""` when the turn
-            //   actually produced thinking blocks. Re-uploading reasoning is
-            //   paid prompt input (~500 tokens/turn) and breaks byte-stable
-            //   prefix cache. When no thinking happened, don't set the field
-            //   at all — matches original API response shape. Matches reasonix:
-            //   "reasoning_content is deliberately NOT sent back."
+            // - DeepSeek: always emit `reasoning_content: ""` for consistent
+            //   JSON shape and byte-stable prefix cache. DeepSeek's prefix
+            //   cache keys on JSON field presence/absence, so omitting the
+            //   field on some messages causes cache misses.
             // - MiMo: must send actual reasoning_content when thinking is
             //   enabled and tool calls are present in history, otherwise the
             //   API returns 400. MiMo's SWA-based prefix cache handles the
@@ -546,15 +536,10 @@ pub fn convert_message(model: &Model, msg: &Message) -> Option<Value> {
                 matches!(model.compat.thinking_format, Some(ThinkingFormat::DeepSeek));
 
             if is_deepseek {
-                // DeepSeek: empty reasoning_content for cache stability.
-                // Only set when the turn actually produced reasoning — otherwise
-                // don't add the field at all, matching the original API response
-                // shape and avoiding spurious byte shifts on replay.
-                if !thinking_blocks.is_empty() {
-                    msg_json["reasoning_content"] = json!("");
-                    has_content = true;
-                }
-                // No thinking blocks: don't set reasoning_content at all.
+                // DeepSeek: always emit empty reasoning_content on assistant
+                // messages for consistent JSON shape and byte-stable prefix cache.
+                msg_json["reasoning_content"] = json!("");
+                has_content = true;
             } else if !thinking_blocks.is_empty() {
                 // MiMo / OpenAI / OpenCode: send actual thinking content.
                 msg_json["reasoning_content"] = json!(thinking_blocks.join("\n\n"));
@@ -577,7 +562,6 @@ pub fn convert_message(model: &Model, msg: &Message) -> Option<Value> {
         Message::ToolResult {
             tool_call_id,
             content,
-            is_error: _,
             ..
         } => {
             let text = blocks_to_text(content);

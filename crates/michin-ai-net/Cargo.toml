@@ -13,6 +13,7 @@ integration-tests = []
 
 [dependencies]
 michin-ai = { workspace = true, features = ["reqwest", "eventsource-stream"] }
+michin-models = { workspace = true }
 tokio = { workspace = true }
 futures = { workspace = true }
 reqwest = { workspace = true }

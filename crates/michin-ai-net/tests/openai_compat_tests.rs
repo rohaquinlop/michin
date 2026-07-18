@@ -828,7 +828,7 @@ fn tool_calls_sort_deterministic_on_same_name() {
 #[test]
 fn deepseek_no_reasoning_content_when_no_thinking_blocks() {
     // DeepSeek message with text only (no Thinking blocks, no tool calls).
-    // Should NOT set reasoning_content at all — matches original API response shape.
+    // Should set reasoning_content: "" unconditionally for consistent JSON shape.
     let model = deepseek_model();
     let msg = Message::Assistant {
         content: vec![ContentBlock::text("Plain answer without reasoning.")],
@@ -842,11 +842,11 @@ fn deepseek_no_reasoning_content_when_no_thinking_blocks() {
     };
 
     let converted = convert_message(&model, &msg).expect("assistant converts");
-    // reasoning_content must be absent when no thinking happened.
-    assert!(
-        converted.get("reasoning_content").is_none(),
-        "DeepSeek without thinking blocks must not set reasoning_content, got: {:?}",
-        converted.get("reasoning_content")
+    // reasoning_content must always be present for DeepSeek for consistent JSON shape.
+    assert_eq!(
+        converted["reasoning_content"],
+        json!(""),
+        "DeepSeek without thinking blocks must still set reasoning_content to empty string"
     );
     assert_eq!(
         converted["content"],
@@ -892,7 +892,7 @@ fn deepseek_has_reasoning_content_when_thinking_blocks_present() {
 #[test]
 fn deepseek_tool_only_message_has_no_reasoning_content() {
     // DeepSeek message with tool calls only (no Thinking blocks, no text).
-    // Should not set reasoning_content. The tool_calls are the content.
+    // Should set reasoning_content: "" for consistent JSON shape.
     let model = deepseek_model();
     let msg = Message::Assistant {
         content: vec![ContentBlock::ToolCall {
@@ -910,10 +910,11 @@ fn deepseek_tool_only_message_has_no_reasoning_content() {
     };
 
     let converted = convert_message(&model, &msg).expect("assistant converts");
-    // reasoning_content should not be set when there are no thinking blocks.
-    assert!(
-        converted.get("reasoning_content").is_none(),
-        "DeepSeek tool-only message must not set reasoning_content"
+    // reasoning_content is always set for DeepSeek.
+    assert_eq!(
+        converted["reasoning_content"],
+        json!(""),
+        "DeepSeek tool-only message must set reasoning_content to empty string"
     );
     assert!(converted["tool_calls"].as_array().is_some());
     assert_eq!(converted["content"], json!(""));
@@ -955,7 +956,7 @@ fn deepseek_tool_only_message_with_thinking_sets_empty_reasoning() {
 #[test]
 fn deepseek_empty_message_skipped() {
     // DeepSeek empty assistant (no text, no tool calls, no thinking).
-    // With requires_reasoning_on_replay=false, this should be skipped.
+    // With reasoning_content always emitted, the message is not empty.
     let model = deepseek_model();
     let msg = Message::Assistant {
         content: vec![],
@@ -969,8 +970,12 @@ fn deepseek_empty_message_skipped() {
     };
 
     let converted = convert_message(&model, &msg);
+    // reasoning_content: "" is always set for DeepSeek, so the message is not empty.
     assert!(
-        converted.is_none(),
-        "DeepSeek empty assistant should be skipped (returns None)"
+        converted.is_some(),
+        "DeepSeek empty assistant should still be emitted with reasoning_content: \"\""
     );
+    let c = converted.unwrap();
+    assert_eq!(c["reasoning_content"], json!(""));
+    assert_eq!(c["content"], json!(""));
 }
