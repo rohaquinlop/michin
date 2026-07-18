@@ -53,6 +53,10 @@ Centralized `evaluate_tool_call(mode, tool_call, strict)` engine. Classifies bas
 
 Prefix-preserving design: keeps the earliest messages (system prompt + prefix) byte-stable, summarizes the middle region, and keeps the recent tail verbatim. This preserves DeepSeek/MiMo prefix cache across compaction.
 
+Compaction summary messages must maintain `reasoning_content` field consistency for
+DeepSeek and MiMo — omitting the field on summary messages while including it on real
+assistant messages busts the prefix cache.
+
 Auto-pause: when consecutive compactions reach `auto_pause_threshold` (default 2) and the kept tail alone exceeds the context trigger, auto-compaction pauses to prevent cache-cratering loops. Pauses resume once a turn fits naturally.
 
 ## Retry

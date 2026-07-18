@@ -15,12 +15,12 @@ Terminal UI built with ratatui + crossterm. Chat view, multi-line editor with @-
 | `src/components/chat.rs`                     | Chat view with message rendering       |
 | `src/components/editor.rs`                   | Multi-line input with @-autocomplete   |
 | `src/components/fuzzy.rs`                    | Fuzzy file path matching               |
-| `src/components/login_flow.rs`               | OAuth login flow for Codex             |
+| `src/components/login_flow.rs`               | Login flow with Xiaomi plan detection and region selector |
 | `src/components/model_selector.rs`           | Ctrl+P model picker                    |
 | `src/components/session_picker.rs`           | `/sessions` command                    |
 | `src/components/tree_selector.rs`            | `/tree` branch/session tree            |
 | `src/components/settings_selector.rs`        | Settings overlay                       |
-| `src/components/mimo_cluster.rs`             | MiMo cluster region picker             |
+| `src/components/mimo_cluster.rs`             | MiMo static region picker (no latency measurement) |
 | `src/components/status.rs`                   | Bottom status bar                      |
 | `src/theme.rs`                               | `Theme` — `default` and `monokai`      |
 | `src/keybinding.rs`                          | Keybinding configuration               |
@@ -33,6 +33,8 @@ Terminal UI built with ratatui + crossterm. Chat view, multi-line editor with @-
 | `Ctrl+P`            | Open model selector               |
 | `Ctrl+T`            | Cycle themes                      |
 | `Ctrl+U`            | Edit queued message               |
+| `/show-thinking`    | Toggle thinking block visibility   |
+| `/effort`           | Show/set thinking effort level     |
 | `Tab`               | Switch focus input ↔ chat         |
 | `Enter`             | Send / Queue steering             |
 | `Shift+Enter`       | Insert newline                    |

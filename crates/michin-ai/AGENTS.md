@@ -24,15 +24,27 @@ Two providers in `crates/michin-ai/src/providers.rs` (single file, not a directo
 
 | Flag                                      | Purpose                                                            |
 | ----------------------------------------- | ------------------------------------------------------------------ |
-| `thinking_format`                         | `"openai"` (reasoning_effort) vs `"deepseek"` (thinking: { type }) |
+| `thinking_format`                         | `"openai"` (reasoning_effort) vs `"deepseek"` vs `"xiaomi"`        |
 | `supports_developer_role`                 | o-series models need `developer` instead of `system`               |
 | `max_tokens_field`                        | `max_completion_tokens` vs `max_tokens`                            |
+| `requires_assistant_after_tool_result`    | Bridge message between tool results and user messages (deprecated) |
 
 ### Codex Transport
 
 - WebSocket TLS via `tokio-tungstenite` with `rustls-tls-webpki-roots`.
 - WS fails → fallback to SSE.
 - Don't emit duplicate synthetic `Done(stop)` after parser already emitted `Done(toolUse)`.
+
+### `reasoning_content` Cache-Stability Invariant
+
+DeepSeek and MiMo prefix caches key on JSON field presence/absence. All assistant
+messages must emit `reasoning_content` consistently:
+
+- **DeepSeek**: always emit `reasoning_content: ""` (empty string) on every assistant message.
+- **MiMo**: always emit `reasoning_content` — actual thinking content when present, `""` otherwise.
+- **OpenAI/OpenCode**: send actual thinking blocks when present (rarely hit).
+
+Omitting the field on some messages causes cache misses because the JSON shape changes.
 
 ## Error Handling
 

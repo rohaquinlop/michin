@@ -19,13 +19,13 @@ The main binary crate. Clap CLI, TUI mode, built-in tools, session management, c
 | `src/skills.rs`                       | Skill discovery, YAML frontmatter, XML generation           |
 | `src/scripts.rs`                      | Extension script discovery                                  |
 | `src/session.rs`                      | `SessionManager` — JSONL session store                      |
-| `src/login.rs`                        | `michin login` OAuth entry point                             |
+| `src/login.rs`                        | `michin login` OAuth entry point + Xiaomi plan detection     |
 | `src/oauth/codex.rs`                  | Codex OAuth token exchange and refresh                      |
 | `src/rpc.rs`                          | JSON-RPC over stdin/stdout                                  |
 | `src/prompts.rs`                      | Print-mode prompt execution                                 |
 | `src/print_mode.rs`                   | Non-TUI streaming output formatter                          |
 | `src/mentions.rs`                     | @-mention file content resolution                           |
-| `src/mimo_cluster.rs`                 | MiMo token-plan cluster selection                           |
+| `src/mimo_cluster.rs`                 | MiMo static region list from `mimo_endpoints`               |
 | `src/tools/mod.rs`                    | Tool registry, `ToolContext`, truncation                    |
 | `src/tools/{bash,edit,read,write,fff_find,fff_grep}.rs` | Built-in tool implementations                               |
 | `src/fff.rs`                      | FFF in-process file search index wrapper                    |

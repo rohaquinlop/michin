@@ -16,6 +16,7 @@ Compile-time model definitions plus runtime OpenCode model fetch. Implements the
 | `src/opencode.rs`            | Dynamic OpenCode Zen fetch + fallback      |
 | `src/codex.rs`               | Static Codex model definitions             |
 | `src/xiaomi.rs`              | Dynamic Xiaomi MiMo fetch + fallback       |
+| `src/mimo_endpoints.rs`      | MiMo endpoint URLs, region list, and base-URL resolution |
 
 ## Current Models
 
@@ -23,7 +24,7 @@ Compile-time model definitions plus runtime OpenCode model fetch. Implements the
 - **OpenAI Codex**: `gpt-5.5`, `gpt-5.3-codex`, `gpt-5.5-instant`, `gpt-5`, `gpt-5-mini`, `gpt-5-chat-latest`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4o`, `gpt-4o-mini`, `o4`, `o4-mini`, `o3`, `o3-mini`, `o1`, `o1-mini`
 - **DeepSeek**: `deepseek-v4-pro` (1M ctx), `deepseek-v4-flash` (1M ctx)
 - **OpenCode Zen**: fetched from `opencode.ai/zen/v1/models` at runtime
-- **Xiaomi MiMo**: fetched from `api.xiaomimimo.com/v1/models` at runtime (fallback: `mimo-v2.5-pro`, `mimo-v2-pro`, `mimo-v2.5`, `mimo-v2-omni`, `mimo-v2-flash`)
+- **Xiaomi MiMo**: fetched from regional endpoints at runtime via `mimo_endpoints::resolve_base_url()`. Token-plan keys (`tp-*`) default to SGP region. Pay-as-you-go keys (`sk-*`) use `api.xiaomimimo.com`. Fallback: `mimo-v2.5-pro`, `mimo-v2-pro`, `mimo-v2.5`, `mimo-v2-omni`, `mimo-v2-flash`
 
 ## Adding a Model
 
