@@ -108,15 +108,15 @@ fn test_shared_state_across_hooks() {
             // After reading a file, update state
             tool.after("read", |ctx, _result| {
                 let path = ctx.args.get("path");
-                if path != () && path.to_string().contains("caveman") {
+                if path != () && path.to_string().contains("custom") {
                     set_state("level", "full");
                 }
             });
 
             // Display state in TUI
-            tui.status("caveman:level", |ctx| {
+            tui.status("custom:level", |ctx| {
                 let level = get_state("level");
-                return `[caveman:${level}]`;
+                return `[custom:${level}]`;
             });
         "#
         .into(),
@@ -126,17 +126,17 @@ fn test_shared_state_across_hooks() {
 
     // Initial state: ultra
     let statuses = engine.eval_tui_statuses();
-    assert_eq!(statuses[0].1, "[caveman:ultra]");
+    assert_eq!(statuses[0].1, "[custom:ultra]");
 
-    // Simulate caveman skill being read → should update state
-    let args = serde_json::json!({"path": "/some/path/caveman/SKILL.md", "offset": 1});
+    // Simulate custom skill being read → should update state
+    let args = serde_json::json!({"path": "/some/path/custom/SKILL.md", "offset": 1});
     engine
-        .eval_after("read", &args, "# caveman skill content...")
+        .eval_after("read", &args, "# custom skill content...")
         .unwrap();
 
     // State should now be "full"
     let statuses = engine.eval_tui_statuses();
-    assert_eq!(statuses[0].1, "[caveman:full]");
+    assert_eq!(statuses[0].1, "[custom:full]");
 }
 
 #[test]

@@ -140,7 +140,7 @@ async fn prompt(
         agent.set_resource_context(resource_blocks).await;
     }
     agent
-        .set_volatile_overlays(build_active_overlays(false, None))
+        .set_volatile_overlays(build_active_overlays(false))
         .await;
 
     let agent = Arc::new(agent);

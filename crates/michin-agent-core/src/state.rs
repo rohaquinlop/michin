@@ -39,9 +39,6 @@ pub struct AgentState {
     pub plan_mode: bool,
     /// Cumulative API cache metrics, keyed by provider.
     pub cache_stats: HashMap<Provider, CacheStats>,
-    /// Caveman communication mode: None = off, Some("full") = active.
-    /// Persisted in settings.json.
-    pub caveman_mode: Option<String>,
     /// Model to switch to when assistant requests escalation.
     /// None = escalation disabled.
     pub escalation_model: Option<Model>,
@@ -133,7 +130,6 @@ impl AgentState {
             prev_cache_shape: None,
             plan_mode: false,
             cache_stats: HashMap::new(),
-            caveman_mode: None,
             escalation_model: None,
             escalation_fired: false,
             volatile_overlays: Vec::new(),

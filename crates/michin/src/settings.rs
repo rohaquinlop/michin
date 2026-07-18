@@ -98,10 +98,6 @@ pub struct MichiNSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_session: Option<LastSession>,
 
-    /// Caveman communication mode. None = off, Some("full") = active.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub caveman_mode: Option<String>,
-
     /// Auto-escalation: allow the model to self-escalate flash→pro.
     #[serde(default)]
     pub auto_escalate: bool,
@@ -257,7 +253,6 @@ impl Default for MichiNSettings {
             favorite_models: Vec::new(),
             mimo_cluster_url: None,
             plan_session: None,
-            caveman_mode: None,
             auto_escalate: false,
             escalation_model: None,
         }

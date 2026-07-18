@@ -41,7 +41,7 @@ pub struct SystemPromptConfig<'a> {
 }
 
 /// Build the core system prompt: project context + tools + runtime context.
-/// Does NOT include skills, extensions, RESPONSE_CONTRACT, plan mode, or caveman mode.
+/// Does NOT include skills, extensions, RESPONSE_CONTRACT, or plan mode.
 /// Those all live in volatile_overlays to keep the system prompt byte-stable.
 pub async fn build_system_prompt(
     working_dir: &Path,
@@ -66,7 +66,7 @@ pub async fn build_system_prompt(
         config.max_context_window,
     ));
 
-    // NO mode contracts here — RESPONSE_CONTRACT, plan, caveman all live in
+    // NO mode contracts here — RESPONSE_CONTRACT and plan mode live in
     // volatile_overlays set via agent.set_volatile_overlays().
 
     let text = parts.join("\n\n");
@@ -457,41 +457,6 @@ Summarize findings and ask before modifying code.
 Skills and extensions are listed in the conversation context. When a message
 matches a skill's trigger, read its file and follow its instructions."#;
 
-pub const CAVEMAN_CONTRACT: &str = r#"# Caveman Mode
-
-Caveman mode ACTIVE. All output compressed per rules below.
-
-## Rules
-
-- Drop articles (a/an/the), filler (just/really/basically/actually/simply), pleasantries (sure/certainly/of course/happy to), hedging.
-- Fragments OK. Use short synonyms (big not extensive, fix not \"implement a solution for\").
-- Technical terms must remain exact. Code blocks remain unchanged. Errors quoted exact.
-- Pattern: `[thing] [action] [reason]. [next step].`
-
-## Intensity
-
-| Level | Behavior |
-|-------|----------|
-| **lite** | No filler/hedging. Keep articles + full sentences. Professional but tight. |
-| **full** | Drop articles, fragments OK, short synonyms. Classic caveman. |
-| **ultra** | Abbreviate prose words (DB/auth/config/req/res/fn/impl), strip conjunctions, arrows for causality (X → Y), one word when one word enough. Never abbreviate code symbols, function names, API names, error strings. |
-| **wenyan-lite** | Semi-classical Chinese register. Drop filler/hedging but keep grammar structure. |
-| **wenyan-full** | Maximum classical Chinese terseness. 80-90% character reduction. Classical sentence patterns, subjects often omitted, classical particles (之/乃/為/其). |
-| **wenyan-ultra** | Extreme abbreviation while keeping classical Chinese feel. Maximum compression. |
-
-## Auto-Clarity Override
-
-Temporarily drop caveman when:
-- Security warnings
-- Irreversible action confirmations
-- Multi-step sequences where fragment order risks misread
-- Compression itself creates technical ambiguity
-- User asks to clarify or repeats a question
-
-Resume caveman after the clear part is done."#;
-
-/// Plan mode contract — injected as a volatile overlay at request time.
-/// Overrides Turn Completion to guide the model toward plan-only exploration.
 pub const PLAN_MODE_CONTRACT: &str = r#"# Plan Mode
 
 You are operating in **plan mode**: explore, analyze, and plan before implementing.
@@ -526,30 +491,12 @@ pub fn build_plan_mode_overlay() -> Vec<ContentBlock> {
     vec![ContentBlock::text(PLAN_MODE_CONTRACT)]
 }
 
-/// Build the caveman mode volatile overlay.
-/// Overrides RESPONSE_CONTRACT (also in overlays) — both positioned
-/// together so the model sees them as a single cohesive block.
-pub fn build_caveman_mode_overlay(level: &str) -> Vec<ContentBlock> {
-    let mut p = String::new();
-    p.push_str("# Caveman Mode\n\n");
-    p.push_str(&format!("Caveman mode ACTIVE at level: {level}.\n\n"));
-    p.push_str(
-        "Override: ignore any earlier output-style instructions (\"be concise\", \
-         \"use technical prose\"). The following rules are the ONLY formatting authority.\n\n",
-    );
-    p.push_str(CAVEMAN_CONTRACT);
-    vec![ContentBlock::text(p)]
-}
-
 /// Build all active volatile overlays from current mode state.
 /// RESPONSE_CONTRACT is always included as the base behavioral contract.
-pub fn build_active_overlays(plan_mode: bool, caveman_level: Option<&str>) -> Vec<ContentBlock> {
+pub fn build_active_overlays(plan_mode: bool) -> Vec<ContentBlock> {
     let mut overlays = vec![ContentBlock::text(RESPONSE_CONTRACT)];
     if plan_mode {
         overlays.extend(build_plan_mode_overlay());
-    }
-    if let Some(level) = caveman_level {
-        overlays.extend(build_caveman_mode_overlay(level));
     }
     overlays
 }

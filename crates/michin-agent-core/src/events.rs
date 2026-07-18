@@ -126,10 +126,6 @@ pub enum AgentEvent {
     PlanModeToggled {
         enabled: bool,
     },
-    /// Caveman mode level was changed. None = off, Some("full") = active.
-    CavemanModeToggled {
-        level: Option<String>,
-    },
     /// Model self-escalated within a turn (flash→pro) without rebuilding system prompt.
     /// is_escalation: true = escalated up, false = restored back.
     ModelEscalated {

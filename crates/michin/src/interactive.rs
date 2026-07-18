@@ -40,7 +40,6 @@ pub async fn run_tui(
     model_id: &str,
     thinking: &str,
     initial_prompt: Option<&str>,
-    caveman_mode: Option<String>,
 ) -> anyhow::Result<()> {
     let catalog = BuiltInCatalog::new();
     let runtime_models_cell: Arc<RwLock<Vec<Model>>> = Arc::new(RwLock::new(
@@ -169,7 +168,6 @@ pub async fn run_tui(
             model_id: &model_id,
             thinking,
             status_notify: &status_notify,
-            caveman_mode: caveman_mode.as_deref(),
             fff_handle: Some(fff_handle.clone()),
         })
         .await?;
@@ -182,15 +180,6 @@ pub async fn run_tui(
             event_tx_raw.clone(),
             persisted.tool_progress_hz.max(1),
         );
-
-        // Apply caveman mode if starting with it active.
-        // Do this AFTER spawn_event_bridge so the event reaches the TUI.
-        if let Some(ref level) = caveman_mode {
-            agent.set_caveman_mode(Some(level.clone())).await;
-            let _ = event_tx_raw.send(TuiEvent::CavemanModeToggled {
-                level: Some(level.clone()),
-            });
-        }
 
         // Send initial valid thinking levels for the model.
         let levels = compute_valid_thinking_levels(&model);
@@ -210,13 +199,6 @@ pub async fn run_tui(
                 if let Some(banner) = build_startup_banner(&working_dir).await {
                     let _ = tx.send(TuiEvent::Info(banner));
                 }
-            });
-        }
-
-        // Send caveman mode state for status bar badge on first paint.
-        if let Some(ref level) = caveman_mode {
-            let _ = event_tx_raw.send(TuiEvent::CavemanModeToggled {
-                level: Some(level.clone()),
             });
         }
 
@@ -393,10 +375,6 @@ pub async fn run_tui(
             description: "Toggle plan mode (explore/plan without modifying source code)".into(),
         },
         CommandEntry {
-            name: "caveman".into(),
-            description: "Toggle caveman compact mode (off/lite/full/ultra/wenyan-*)".into(),
-        },
-        CommandEntry {
             name: "clear".into(),
             description: "Clear the chat display".into(),
         },
@@ -556,7 +534,6 @@ struct AgentCreateCtx<'a> {
     model_id: &'a str,
     thinking: &'a str,
     status_notify: &'a Arc<tokio::sync::Notify>,
-    caveman_mode: Option<&'a str>,
     fff_handle: Option<fff::FffHandleRef>,
 }
 
@@ -605,7 +582,7 @@ async fn create_agent(ctx: &AgentCreateCtx<'_>) -> anyhow::Result<Agent> {
     }
 
     // Set initial volatile overlays: RESPONSE_CONTRACT always active.
-    let overlays = build_active_overlays(false, ctx.caveman_mode);
+    let overlays = build_active_overlays(false);
     agent.set_volatile_overlays(overlays).await;
 
     // Wire auto-escalation if enabled in settings and current model is DeepSeek.
@@ -973,9 +950,6 @@ fn spawn_event_bridge(agent: Arc<Agent>, event_tx: mpsc::UnboundedSender<TuiEven
                 Ok(AgentEvent::PlanModeToggled { enabled }) => {
                     let _ = event_tx.send(TuiEvent::PlanModeToggled { enabled });
                 }
-                Ok(AgentEvent::CavemanModeToggled { level }) => {
-                    let _ = event_tx.send(TuiEvent::CavemanModeToggled { level });
-                }
                 Ok(AgentEvent::ModelEscalated {
                     from: _,
                     to,
@@ -1148,7 +1122,6 @@ async fn handle_tui_action(
                                     model_id: &codex_model.id,
                                     thinking,
                                     status_notify,
-                                    caveman_mode: None, // caveman starts off on fresh login
                                     fff_handle: Some(fff_handle.clone()),
                                 })
                                 .await
@@ -1248,7 +1221,6 @@ async fn handle_tui_action(
                             model_id,
                             thinking,
                             status_notify,
-                            caveman_mode: None, // caveman starts off on fresh login
                             fff_handle: Some(fff_handle.clone()),
                         })
                         .await
@@ -1379,7 +1351,6 @@ async fn handle_tui_action(
                         .await;
                 }
                 let max_ctx = agent.config().max_context_window;
-                let settings = crate::settings::load_settings().await;
                 let (blocks, resource_blocks) = build_system_prompt_with_skills(
                     working_dir,
                     &SystemPromptConfig {
@@ -1394,7 +1365,7 @@ async fn handle_tui_action(
                     agent.set_resource_context(resource_blocks).await;
                 }
                 let plan_mode = agent.plan_mode().await;
-                let overlays = build_active_overlays(plan_mode, settings.caveman_mode.as_deref());
+                let overlays = build_active_overlays(plan_mode);
                 agent.set_volatile_overlays(overlays).await;
                 let _ = event_tx.send(TuiEvent::Info(format!(
                     "Switched to {model_id} ({provider})"
@@ -1568,7 +1539,6 @@ async fn handle_tui_action(
                     let current_thinking = thinking_level_to_string(state.thinking_level);
                     drop(state);
                     let max_ctx = agent.config().max_context_window;
-                    let settings = crate::settings::load_settings().await;
                     let (blocks, resource_blocks) = build_system_prompt_with_skills(
                         working_dir,
                         &SystemPromptConfig {
@@ -1583,8 +1553,7 @@ async fn handle_tui_action(
                         agent.set_resource_context(resource_blocks).await;
                     }
                     let plan_mode = agent.plan_mode().await;
-                    let overlays =
-                        build_active_overlays(plan_mode, settings.caveman_mode.as_deref());
+                    let overlays = build_active_overlays(plan_mode);
                     agent.set_volatile_overlays(overlays).await;
                     *session_id_cell.write().await = Some(id.clone());
                     let _ = event_tx.send(TuiEvent::SessionCreated {
@@ -1638,7 +1607,6 @@ async fn handle_tui_action(
             let current_thinking = thinking_level_to_string(state.thinking_level);
             drop(state);
             let max_ctx = agent.config().max_context_window;
-            let settings = crate::settings::load_settings().await;
             let (blocks, resource_blocks) = build_system_prompt_with_skills(
                 working_dir,
                 &SystemPromptConfig {
@@ -1653,7 +1621,7 @@ async fn handle_tui_action(
                 agent.set_resource_context(resource_blocks).await;
             }
             let plan_mode = agent.plan_mode().await;
-            let overlays = build_active_overlays(plan_mode, settings.caveman_mode.as_deref());
+            let overlays = build_active_overlays(plan_mode);
             agent.set_volatile_overlays(overlays).await;
 
             // Clear the chat display.
@@ -1983,8 +1951,7 @@ async fn handle_tui_action(
                             if !resource_blocks.is_empty() {
                                 agent.set_resource_context(resource_blocks).await;
                             }
-                            let overlays =
-                                build_active_overlays(true, settings.caveman_mode.as_deref());
+                            let overlays = build_active_overlays(true);
                             agent.set_volatile_overlays(overlays).await;
                             let _ = event_tx.send(TuiEvent::ModelSwitched {
                                 model: sess.model.clone(),
@@ -2056,8 +2023,7 @@ async fn handle_tui_action(
                             if !resource_blocks.is_empty() {
                                 agent.set_resource_context(resource_blocks).await;
                             }
-                            let overlays =
-                                build_active_overlays(false, settings.caveman_mode.as_deref());
+                            let overlays = build_active_overlays(false);
                             agent.set_volatile_overlays(overlays).await;
                             let _ = event_tx.send(TuiEvent::ModelSwitched {
                                 model: sess.model.clone(),
@@ -2084,7 +2050,6 @@ async fn handle_tui_action(
             let provider_str = provider_to_string(state.model.provider);
             drop(state);
             let max_ctx = agent.config().max_context_window;
-            let settings = crate::settings::load_settings().await;
             let (blocks, resource_blocks) = build_system_prompt_with_skills(
                 working_dir,
                 &SystemPromptConfig {
@@ -2099,39 +2064,13 @@ async fn handle_tui_action(
                 agent.set_resource_context(resource_blocks).await;
             }
             let plan_mode = agent.plan_mode().await;
-            let overlays = build_active_overlays(plan_mode, settings.caveman_mode.as_deref());
+            let overlays = build_active_overlays(plan_mode);
             agent.set_volatile_overlays(overlays).await;
 
             let _ = event_tx.send(TuiEvent::Info(format!(
                 "Plan mode {} (model: {model_id}, provider: {provider_str})",
                 if enable { "on" } else { "off" }
             )));
-        }
-        TuiAction::ToggleCavemanMode { level } => {
-            let Some(agent) = agent_cell.read().await.clone() else {
-                let _ = event_tx.send(TuiEvent::Error("Agent not ready".into()));
-                return;
-            };
-
-            let normalized = normalize_caveman_level(level.as_deref());
-            agent.set_caveman_mode(normalized.clone()).await;
-
-            // Persist
-            let mut settings = crate::settings::load_settings().await;
-            settings.caveman_mode = normalized.clone();
-            crate::settings::save_settings(&settings).await.ok();
-
-            // Swap volatile overlays instead of rebuilding system prompt.
-            let plan_mode = agent.plan_mode().await;
-            let overlays = build_active_overlays(plan_mode, normalized.as_deref());
-            agent.set_volatile_overlays(overlays).await;
-
-            let msg = match normalized {
-                Some(ref l) => format!("Caveman mode on ({l})"),
-                None => "Caveman mode off.".into(),
-            };
-            let _ = event_tx.send(TuiEvent::Info(msg));
-            let _ = event_tx.send(TuiEvent::CavemanModeToggled { level: normalized });
         }
         TuiAction::ToggleAutoEscalate => {
             let Some(agent) = agent_cell.read().await.clone() else {
@@ -2231,26 +2170,6 @@ async fn handle_tui_action(
                 provider_to_string(state.model.provider)
             };
             let _ = event_tx.send(TuiEvent::ShowEscalationSelector { provider });
-        }
-    }
-}
-
-/// Normalize a caveman level string. Returns None for "off" or invalid values.
-fn normalize_caveman_level(input: Option<&str>) -> Option<String> {
-    match input
-        .map(|s| s.to_lowercase().trim().to_string())
-        .as_deref()
-    {
-        None | Some("off") => None,
-        Some("lite") => Some("lite".into()),
-        Some("full") => Some("full".into()),
-        Some("ultra") => Some("ultra".into()),
-        Some("wenyan-lite") => Some("wenyan-lite".into()),
-        Some("wenyan-full") => Some("wenyan-full".into()),
-        Some("wenyan-ultra") => Some("wenyan-ultra".into()),
-        Some(other) => {
-            tracing::warn!("unknown caveman level: {other}, ignoring");
-            None
         }
     }
 }

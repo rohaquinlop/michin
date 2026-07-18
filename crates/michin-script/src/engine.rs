@@ -430,7 +430,7 @@ impl ScriptEngine {
 
     /// Load a script file. The script calls `tool.before(name, fn)` / `tool.after(name, fn)`.
     /// Scripts can use `set_state(key, value)` and `get_state(key)` to share state
-    /// across hooks (e.g., track caveman level across tool calls and status display).
+    /// across hooks.
     pub fn load(&self, def: &ScriptDef) -> Result<(), String> {
         let ast = self
             .engine

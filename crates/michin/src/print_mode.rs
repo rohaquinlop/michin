@@ -67,7 +67,7 @@ pub async fn run_prompt_print_mode(
         agent.set_resource_context(resource_blocks).await;
     }
     agent
-        .set_volatile_overlays(build_active_overlays(false, None))
+        .set_volatile_overlays(build_active_overlays(false))
         .await;
 
     let agent = Arc::new(agent);
@@ -271,7 +271,7 @@ pub async fn run_continue_print_mode(
         agent.set_resource_context(resource_blocks).await;
     }
     agent
-        .set_volatile_overlays(build_active_overlays(false, None))
+        .set_volatile_overlays(build_active_overlays(false))
         .await;
 
     // Load past messages into agent state.
@@ -425,7 +425,7 @@ pub async fn run_resume_print_mode(
         agent.set_resource_context(resource_blocks).await;
     }
     agent
-        .set_volatile_overlays(build_active_overlays(false, None))
+        .set_volatile_overlays(build_active_overlays(false))
         .await;
 
     agent.load_messages(session.messages.clone()).await;
