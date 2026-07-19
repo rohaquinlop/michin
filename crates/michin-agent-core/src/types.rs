@@ -78,7 +78,6 @@ impl ExtensionStatusRow {
 
 #[derive(Debug, Clone)]
 pub struct AgentLoopConfig {
-    pub runtime_profile: RuntimeProfile,
     pub max_tool_rounds: Option<u32>,
     pub max_same_tool_call_repeats: Option<u32>,
     pub max_tokens: Option<u32>,
@@ -113,7 +112,6 @@ impl AgentLoopConfig {
 impl Default for AgentLoopConfig {
     fn default() -> Self {
         Self {
-            runtime_profile: RuntimeProfile::Safe,
             max_tool_rounds: None,
             max_same_tool_call_repeats: Some(6),
             max_tokens: None,
@@ -130,16 +128,6 @@ impl Default for AgentLoopConfig {
             max_context_window: None,
         }
     }
-}
-
-/// Named runtime hardening profile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum RuntimeProfile {
-    Dev,
-    #[default]
-    Safe,
-    Prod,
 }
 
 #[derive(Debug, Clone)]

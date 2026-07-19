@@ -22,6 +22,34 @@ pub use write::WriteTool;
 
 use michin_agent_core::types::ToolResult;
 
+/// Timeout policy for bash command execution.
+///
+/// The idle timeout is the primary hang detector: a command producing no
+/// output for `idle_ms` is presumed stuck (stdin wait, dead network call,
+/// foreground server). The wall-clock default only applies when the model
+/// does not pass an explicit `timeout_ms`; an explicit `timeout_ms` is
+/// clamped to `max_ms` and replaces BOTH limits, since a model that
+/// declared a budget has accounted for silent phases (e.g. long link steps).
+#[derive(Debug, Clone)]
+pub struct BashTimeouts {
+    /// Default wall-clock cap when the model omits `timeout_ms`. `None` = uncapped.
+    pub default_ms: Option<u64>,
+    /// Upper bound for a model-requested `timeout_ms`.
+    pub max_ms: u64,
+    /// Kill after this long with no output. `None` disables idle detection.
+    pub idle_ms: Option<u64>,
+}
+
+impl Default for BashTimeouts {
+    fn default() -> Self {
+        Self {
+            default_ms: Some(300_000),
+            max_ms: 900_000,
+            idle_ms: Some(180_000),
+        }
+    }
+}
+
 /// Shared context passed to all tools.
 #[derive(Debug, Clone)]
 pub struct ToolContext {
@@ -29,6 +57,8 @@ pub struct ToolContext {
     pub working_dir: PathBuf,
     /// Optional FFF handle for frecency updates on file ops.
     pub fff_handle: Option<crate::fff::FffHandleRef>,
+    /// Bash execution timeout policy. Only the bash tool reads this.
+    pub bash_timeouts: BashTimeouts,
 }
 
 impl ToolContext {
@@ -36,6 +66,7 @@ impl ToolContext {
         Self {
             working_dir,
             fff_handle: None,
+            bash_timeouts: BashTimeouts::default(),
         }
     }
 
@@ -43,6 +74,7 @@ impl ToolContext {
         Self {
             working_dir,
             fff_handle: Some(fff_handle),
+            bash_timeouts: BashTimeouts::default(),
         }
     }
 }

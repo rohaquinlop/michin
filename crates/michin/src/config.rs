@@ -35,12 +35,9 @@ pub struct MichiNConfig {
 
     #[serde(default)]
     pub agent: AgentSettings,
-    /// Runtime hardening profile. Overrides agent/retry/timeout defaults.
+
     #[serde(default)]
-    pub profile: RuntimeProfileSetting,
-    /// Per-project overrides applied on top of profile defaults.
-    #[serde(default)]
-    pub profile_overrides: ProfileOverrides,
+    pub bash: BashSettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -133,12 +130,16 @@ pub struct ProviderSettings {
     /// Request timeout in milliseconds.
     #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
+    /// Max gap between stream events once a response is streaming.
+    #[serde(default = "default_stream_idle_timeout_ms")]
+    pub stream_idle_timeout_ms: u64,
 }
 
 impl Default for ProviderSettings {
     fn default() -> Self {
         Self {
             timeout_ms: default_timeout_ms(),
+            stream_idle_timeout_ms: default_stream_idle_timeout_ms(),
         }
     }
 }
@@ -160,6 +161,9 @@ pub struct AgentSettings {
     /// Circuit breaker open cooldown.
     #[serde(default = "default_provider_open_cooldown_ms")]
     pub provider_open_cooldown_ms: u64,
+    /// Block destructive commands (rm -rf, force push, etc.).
+    #[serde(default = "default_true")]
+    pub command_policy_strict: bool,
 }
 
 impl Default for AgentSettings {
@@ -170,41 +174,33 @@ impl Default for AgentSettings {
             provider_fallback_chain: Vec::new(),
             provider_failure_threshold: default_provider_failure_threshold(),
             provider_open_cooldown_ms: default_provider_open_cooldown_ms(),
+            command_policy_strict: true,
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum RuntimeProfileSetting {
-    Dev,
-    #[default]
-    Safe,
-    Prod,
+/// Bash tool timeout policy. `0` disables the corresponding limit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BashSettings {
+    /// Default wall-clock timeout in ms when the model omits `timeout_ms`.
+    #[serde(default = "default_bash_exec_timeout_ms")]
+    pub exec_timeout_ms: u64,
+    /// Upper bound for a model-requested per-call `timeout_ms`.
+    #[serde(default = "default_bash_exec_timeout_max_ms")]
+    pub exec_timeout_max_ms: u64,
+    /// Kill a command after this long with no output (hang detector).
+    #[serde(default = "default_bash_idle_timeout_ms")]
+    pub idle_timeout_ms: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct ProfileOverrides {
-    #[serde(default)]
-    pub max_retries: Option<u32>,
-    #[serde(default)]
-    pub base_delay_ms: Option<u64>,
-    #[serde(default)]
-    pub provider_timeout_ms: Option<u64>,
-    #[serde(default)]
-    pub stream_idle_timeout_ms: Option<u64>,
-    #[serde(default)]
-    pub tool_stall_warning_ms: Option<u64>,
-    #[serde(default)]
-    pub provider_fallback_chain: Option<Vec<String>>,
-    #[serde(default)]
-    pub provider_failure_threshold: Option<u32>,
-    #[serde(default)]
-    pub provider_open_cooldown_ms: Option<u64>,
-    #[serde(default)]
-    pub max_same_tool_call_repeats: Option<u32>,
-    #[serde(default)]
-    pub command_policy_strict: Option<bool>,
+impl Default for BashSettings {
+    fn default() -> Self {
+        Self {
+            exec_timeout_ms: default_bash_exec_timeout_ms(),
+            exec_timeout_max_ms: default_bash_exec_timeout_max_ms(),
+            idle_timeout_ms: default_bash_idle_timeout_ms(),
+        }
+    }
 }
 
 impl Default for RetrySettings {
@@ -254,6 +250,18 @@ fn default_provider_failure_threshold() -> u32 {
 }
 fn default_provider_open_cooldown_ms() -> u64 {
     30_000
+}
+fn default_stream_idle_timeout_ms() -> u64 {
+    90_000
+}
+fn default_bash_exec_timeout_ms() -> u64 {
+    300_000
+}
+fn default_bash_exec_timeout_max_ms() -> u64 {
+    900_000
+}
+fn default_bash_idle_timeout_ms() -> u64 {
+    180_000
 }
 
 /// Provider auth tokens loaded from ~/.michin/auth.json or env vars.
@@ -538,125 +546,24 @@ pub fn to_agent_config(tc: &MichiNConfig) -> michin_agent_core::AgentLoopConfig 
             CompactionStrategySetting::Llm => michin_agent_core::CompactionStrategy::Llm,
         },
     };
-    let runtime_profile = match tc.profile {
-        RuntimeProfileSetting::Dev => michin_agent_core::RuntimeProfile::Dev,
-        RuntimeProfileSetting::Safe => michin_agent_core::RuntimeProfile::Safe,
-        RuntimeProfileSetting::Prod => michin_agent_core::RuntimeProfile::Prod,
-    };
-
-    #[derive(Clone)]
-    struct ProfileBase {
-        max_retries: u32,
-        base_delay_ms: u64,
-        provider_timeout_ms: u64,
-        stream_idle_timeout_ms: u64,
-        tool_stall_warning_ms: u64,
-        provider_fallback_chain: Vec<String>,
-        provider_failure_threshold: u32,
-        provider_open_cooldown_ms: u64,
-        max_same_tool_call_repeats: u32,
-        command_policy_strict: bool,
-    }
-
-    let mut base = match tc.profile {
-        RuntimeProfileSetting::Dev => ProfileBase {
-            max_retries: 1,
-            base_delay_ms: 250,
-            provider_timeout_ms: 90_000,
-            stream_idle_timeout_ms: 90_000,
-            tool_stall_warning_ms: 15_000,
-            provider_fallback_chain: vec![],
-            provider_failure_threshold: 6,
-            provider_open_cooldown_ms: 5_000,
-            max_same_tool_call_repeats: 10,
-            command_policy_strict: false,
-        },
-        RuntimeProfileSetting::Safe => ProfileBase {
-            max_retries: 2,
-            base_delay_ms: 1_000,
-            provider_timeout_ms: 120_000,
-            stream_idle_timeout_ms: 90_000,
-            tool_stall_warning_ms: 8_000,
-            provider_fallback_chain: vec![],
-            provider_failure_threshold: 3,
-            provider_open_cooldown_ms: 30_000,
-            max_same_tool_call_repeats: 6,
-            command_policy_strict: true,
-        },
-        RuntimeProfileSetting::Prod => ProfileBase {
-            max_retries: 4,
-            base_delay_ms: 1_500,
-            provider_timeout_ms: 120_000,
-            stream_idle_timeout_ms: 90_000,
-            tool_stall_warning_ms: 5_000,
-            provider_fallback_chain: vec![],
-            provider_failure_threshold: 2,
-            provider_open_cooldown_ms: 60_000,
-            max_same_tool_call_repeats: 6,
-            command_policy_strict: true,
-        },
-    };
-
-    // Backward-compatibility: existing top-level settings remain active for safe profile.
-    if matches!(tc.profile, RuntimeProfileSetting::Safe) {
-        base.max_retries = tc.retry.max_retries;
-        base.base_delay_ms = tc.retry.base_delay_ms;
-        base.provider_timeout_ms = tc.provider.timeout_ms;
-        base.tool_stall_warning_ms = tc.agent.tool_stall_warning_ms;
-        base.provider_fallback_chain = tc.agent.provider_fallback_chain.clone();
-        base.provider_failure_threshold = tc.agent.provider_failure_threshold;
-        base.provider_open_cooldown_ms = tc.agent.provider_open_cooldown_ms;
-        base.max_same_tool_call_repeats = tc.agent.max_same_tool_call_repeats;
-    }
-
-    if let Some(v) = tc.profile_overrides.max_retries {
-        base.max_retries = v;
-    }
-    if let Some(v) = tc.profile_overrides.base_delay_ms {
-        base.base_delay_ms = v;
-    }
-    if let Some(v) = tc.profile_overrides.provider_timeout_ms {
-        base.provider_timeout_ms = v;
-    }
-    if let Some(v) = tc.profile_overrides.stream_idle_timeout_ms {
-        base.stream_idle_timeout_ms = v;
-    }
-    if let Some(v) = tc.profile_overrides.tool_stall_warning_ms {
-        base.tool_stall_warning_ms = v;
-    }
-    if let Some(v) = &tc.profile_overrides.provider_fallback_chain {
-        base.provider_fallback_chain = v.clone();
-    }
-    if let Some(v) = tc.profile_overrides.provider_failure_threshold {
-        base.provider_failure_threshold = v;
-    }
-    if let Some(v) = tc.profile_overrides.provider_open_cooldown_ms {
-        base.provider_open_cooldown_ms = v;
-    }
-    if let Some(v) = tc.profile_overrides.max_same_tool_call_repeats {
-        base.max_same_tool_call_repeats = v;
-    }
-    if let Some(v) = tc.profile_overrides.command_policy_strict {
-        base.command_policy_strict = v;
-    }
-
-    // Validation
-    if base.provider_timeout_ms < 5_000 {
+    let mut provider_timeout_ms = tc.provider.timeout_ms;
+    if provider_timeout_ms < 5_000 {
         tracing::warn!("provider_timeout_ms too low; clamping to 5000ms");
-        base.provider_timeout_ms = 5_000;
+        provider_timeout_ms = 5_000;
     }
-    if base.stream_idle_timeout_ms < 5_000 {
+    let mut stream_idle_timeout_ms = tc.provider.stream_idle_timeout_ms;
+    if stream_idle_timeout_ms < 5_000 {
         tracing::warn!("stream_idle_timeout_ms too low; clamping to 5000ms");
-        base.stream_idle_timeout_ms = 5_000;
+        stream_idle_timeout_ms = 5_000;
     }
-    if base.provider_failure_threshold == 0 {
+    let mut provider_failure_threshold = tc.agent.provider_failure_threshold;
+    if provider_failure_threshold == 0 {
         tracing::warn!("provider_failure_threshold=0 is invalid; clamping to 1");
-        base.provider_failure_threshold = 1;
+        provider_failure_threshold = 1;
     }
 
     michin_agent_core::AgentLoopConfig {
-        runtime_profile,
-        max_same_tool_call_repeats: Some(base.max_same_tool_call_repeats),
+        max_same_tool_call_repeats: Some(tc.agent.max_same_tool_call_repeats),
         compaction: michin_agent_core::CompactionConfig {
             enabled: tc.compaction.enabled,
             reserve_tokens: tc.compaction.reserve_tokens,
@@ -668,21 +575,36 @@ pub fn to_agent_config(tc: &MichiNConfig) -> michin_agent_core::AgentLoopConfig 
             tool_result_cap_tokens: tc.compaction.tool_result_cap_tokens,
         },
         retry: michin_agent_core::RetryConfig {
-            max_retries: base.max_retries,
-            base_delay_ms: base.base_delay_ms,
+            max_retries: tc.retry.max_retries,
+            base_delay_ms: tc.retry.base_delay_ms,
         },
-        provider_timeout_ms: Some(base.provider_timeout_ms),
-        stream_idle_timeout_ms: Some(base.stream_idle_timeout_ms),
+        provider_timeout_ms: Some(provider_timeout_ms),
+        stream_idle_timeout_ms: Some(stream_idle_timeout_ms),
         tool_watchdog: michin_agent_core::ToolWatchdogConfig {
-            stall_warning_ms: base.tool_stall_warning_ms,
+            stall_warning_ms: tc.agent.tool_stall_warning_ms,
         },
-        provider_fallback_chain: base.provider_fallback_chain,
+        provider_fallback_chain: tc.agent.provider_fallback_chain.clone(),
         provider_circuit_breaker: michin_agent_core::CircuitBreakerConfig {
-            failure_threshold: base.provider_failure_threshold,
-            open_cooldown_ms: base.provider_open_cooldown_ms,
+            failure_threshold: provider_failure_threshold,
+            open_cooldown_ms: tc.agent.provider_open_cooldown_ms,
         },
-        command_policy_strict: base.command_policy_strict,
+        command_policy_strict: tc.agent.command_policy_strict,
         ..Default::default()
+    }
+}
+
+/// Resolve the bash timeout policy from `[bash]` (`0` disables a limit).
+///
+/// The idle (no-output) kill is the primary hang detector; the wall-clock
+/// default is deliberately generous because bash's stated purpose is builds
+/// and test suites, and the model can raise it per-call up to `max_ms`.
+pub fn bash_timeouts(tc: &MichiNConfig) -> crate::tools::BashTimeouts {
+    let non_zero = |v: u64| if v == 0 { None } else { Some(v) };
+    crate::tools::BashTimeouts {
+        default_ms: non_zero(tc.bash.exec_timeout_ms),
+        max_ms: non_zero(tc.bash.exec_timeout_max_ms)
+            .unwrap_or_else(default_bash_exec_timeout_max_ms),
+        idle_ms: non_zero(tc.bash.idle_timeout_ms),
     }
 }
 

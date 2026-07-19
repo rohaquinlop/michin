@@ -39,7 +39,8 @@ pub async fn run_prompt_print_mode(
     registry.set_api_key(model.provider, &api_key);
 
     // Register tools.
-    let tool_ctx = ToolContext::new(working_dir.to_path_buf());
+    let mut tool_ctx = ToolContext::new(working_dir.to_path_buf());
+    tool_ctx.bash_timeouts = crate::config::bash_timeouts(config);
     let mut agent = Agent::new(model.clone(), Arc::new(registry), available_models);
     agent.set_config(crate::config::to_agent_config(config));
     for tool in builtin_tools(tool_ctx, None) {
@@ -245,7 +246,8 @@ pub async fn run_continue_print_mode(
     registry.set_api_key(model.provider, &api_key);
 
     // Register tools.
-    let tool_ctx = ToolContext::new(working_dir.to_path_buf());
+    let mut tool_ctx = ToolContext::new(working_dir.to_path_buf());
+    tool_ctx.bash_timeouts = crate::config::bash_timeouts(config);
     let mut agent = Agent::new(model.clone(), Arc::new(registry), available_models);
     agent.set_config(crate::config::to_agent_config(config));
     for tool in builtin_tools(tool_ctx, None) {
@@ -400,7 +402,8 @@ pub async fn run_resume_print_mode(
     let registry = default_registry();
     registry.set_api_key(model.provider, &api_key);
 
-    let tool_ctx = ToolContext::new(working_dir.to_path_buf());
+    let mut tool_ctx = ToolContext::new(working_dir.to_path_buf());
+    tool_ctx.bash_timeouts = crate::config::bash_timeouts(config);
     let mut agent = Agent::new(model.clone(), Arc::new(registry), available_models);
     agent.set_config(crate::config::to_agent_config(config));
     for tool in builtin_tools(tool_ctx, None) {

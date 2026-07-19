@@ -543,11 +543,12 @@ async fn create_agent(ctx: &AgentCreateCtx<'_>) -> anyhow::Result<Agent> {
     let registry = default_registry();
     registry.set_api_key(ctx.model.provider, ctx.api_key);
 
-    let tool_ctx = if let Some(ref handle) = ctx.fff_handle {
+    let mut tool_ctx = if let Some(ref handle) = ctx.fff_handle {
         ToolContext::with_fff(ctx.working_dir.to_path_buf(), handle.clone())
     } else {
         ToolContext::new(ctx.working_dir.to_path_buf())
     };
+    tool_ctx.bash_timeouts = crate::config::bash_timeouts(ctx.config);
     let mut agent = Agent::new(ctx.model.clone(), Arc::new(registry), available_models);
     let mut loop_config = crate::config::to_agent_config(ctx.config);
     let settings = crate::settings::load_settings().await;

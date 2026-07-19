@@ -1,6 +1,6 @@
 use michin::config::AuthConfig;
-use michin::config::to_agent_config;
-use michin::config::{MichiNConfig, ProfileOverrides, RuntimeProfileSetting};
+use michin::config::MichiNConfig;
+use michin::config::{bash_timeouts, to_agent_config};
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -15,7 +15,7 @@ async fn test_auth_token_storage() {
     auth.set_token("openai", "sk-test-key", None);
     assert_eq!(auth.get_token("openai"), Some("sk-test-key".into()));
 
-    auth.set_token("openai-codex", "codex-token", Some(now_ms() + 3600_000));
+    auth.set_token("openai-codex", "codex-token", Some(now_ms() + 3_600_000));
     assert!(auth.get_token("openai-codex").is_some());
 }
 
@@ -35,7 +35,7 @@ async fn test_save_auth_preserves_unrelated_provider_credentials() {
         "openai-codex",
         "codex-access",
         "codex-refresh",
-        now_ms() + 3600_000,
+        now_ms() + 3_600_000,
     );
     michin::config::save_auth(&existing, Some(&path))
         .await
@@ -64,7 +64,7 @@ async fn test_save_auth_replaces_same_provider_across_auth_kinds() {
         "openai-codex",
         "old-access",
         "old-refresh",
-        now_ms() + 3600_000,
+        now_ms() + 3_600_000,
     );
     michin::config::save_auth(&existing, Some(&path))
         .await
@@ -84,41 +84,59 @@ async fn test_save_auth_replaces_same_provider_across_auth_kinds() {
 }
 
 #[test]
-fn test_profile_dev_defaults_are_applied() {
-    let cfg = MichiNConfig {
-        profile: RuntimeProfileSetting::Dev,
-        ..Default::default()
-    };
+fn test_default_config_maps_to_agent_config() {
+    let cfg = MichiNConfig::default();
     let ac = to_agent_config(&cfg);
-    assert_eq!(ac.retry.max_retries, 1);
-    assert_eq!(ac.retry.base_delay_ms, 250);
-    assert!(!ac.command_policy_strict);
-}
-
-#[test]
-fn test_profile_prod_defaults_are_applied() {
-    let cfg = MichiNConfig {
-        profile: RuntimeProfileSetting::Prod,
-        ..Default::default()
-    };
-    let ac = to_agent_config(&cfg);
-    assert_eq!(ac.retry.max_retries, 4);
+    assert_eq!(ac.retry.max_retries, 2);
+    assert_eq!(ac.retry.base_delay_ms, 1000);
     assert!(ac.command_policy_strict);
-    assert_eq!(ac.provider_circuit_breaker.failure_threshold, 2);
+    assert_eq!(ac.provider_timeout_ms, Some(120_000));
+    assert_eq!(ac.stream_idle_timeout_ms, Some(90_000));
+    assert_eq!(ac.provider_circuit_breaker.failure_threshold, 3);
+    assert_eq!(ac.max_same_tool_call_repeats, Some(6));
 }
 
 #[test]
-fn test_profile_overrides_take_precedence() {
-    let cfg = MichiNConfig {
-        profile: RuntimeProfileSetting::Prod,
-        profile_overrides: ProfileOverrides {
-            max_retries: Some(7),
-            command_policy_strict: Some(false),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+fn test_explicit_settings_are_always_honored() {
+    let mut cfg = MichiNConfig::default();
+    cfg.retry.max_retries = 7;
+    cfg.agent.command_policy_strict = false;
+    cfg.agent.tool_stall_warning_ms = 20_000;
+    cfg.provider.stream_idle_timeout_ms = 60_000;
     let ac = to_agent_config(&cfg);
     assert_eq!(ac.retry.max_retries, 7);
     assert!(!ac.command_policy_strict);
+    assert_eq!(ac.tool_watchdog.stall_warning_ms, 20_000);
+    assert_eq!(ac.stream_idle_timeout_ms, Some(60_000));
+}
+
+#[test]
+fn test_too_low_timeouts_are_clamped() {
+    let mut cfg = MichiNConfig::default();
+    cfg.provider.timeout_ms = 100;
+    cfg.provider.stream_idle_timeout_ms = 100;
+    cfg.agent.provider_failure_threshold = 0;
+    let ac = to_agent_config(&cfg);
+    assert_eq!(ac.provider_timeout_ms, Some(5_000));
+    assert_eq!(ac.stream_idle_timeout_ms, Some(5_000));
+    assert_eq!(ac.provider_circuit_breaker.failure_threshold, 1);
+}
+
+#[test]
+fn test_bash_timeouts_defaults_and_zero_disables() {
+    let cfg = MichiNConfig::default();
+    let t = bash_timeouts(&cfg);
+    assert_eq!(t.default_ms, Some(300_000));
+    assert_eq!(t.max_ms, 900_000);
+    assert_eq!(t.idle_ms, Some(180_000));
+
+    let mut cfg = MichiNConfig::default();
+    cfg.bash.exec_timeout_ms = 0;
+    cfg.bash.idle_timeout_ms = 0;
+    cfg.bash.exec_timeout_max_ms = 0;
+    let t = bash_timeouts(&cfg);
+    assert_eq!(t.default_ms, None);
+    assert_eq!(t.idle_ms, None);
+    // Max must never collapse to zero — it falls back to the default bound.
+    assert_eq!(t.max_ms, 900_000);
 }

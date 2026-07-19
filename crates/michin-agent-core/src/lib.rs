@@ -22,7 +22,7 @@ pub use hooks::{Hooks, NoopHooks};
 pub use state::{AgentState, CacheStats};
 pub use types::{
     AgentIntent, AgentLoopConfig, AgentTool, CircuitBreakerConfig, CompactionConfig,
-    CompactionStrategy, ExtensionStatusRow, RetryConfig, RunReport, RunReportEvent, RuntimeProfile,
+    CompactionStrategy, ExtensionStatusRow, RetryConfig, RunReport, RunReportEvent,
     SafetyDecisionKind, ToolCall, ToolExecutionMode, ToolResult, ToolUpdate, ToolUpdateSender,
     ToolUpdateStatus, ToolWatchdogConfig, TurnEndReason, TurnMode,
 };
