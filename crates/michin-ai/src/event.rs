@@ -4,6 +4,11 @@ use serde::{Deserialize, Serialize};
 
 use super::types::*;
 
+/// Sentinel key marking tool-call arguments that failed JSON parsing.
+/// The dispatch layer checks for this key and reports the parse error
+/// to the model instead of running the tool with garbage arguments.
+pub const JSON_PARSE_ERROR_KEY: &str = "__json_parse_error__";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum AssistantMessageEvent {
@@ -190,9 +195,17 @@ impl EventAccumulator {
         // all three buffers (text, thinking, tool_calls) are cleared.
         for tc in std::mem::take(&mut self.tool_calls) {
             if tc.done {
-                // Try to parse JSON arguments; fall back to raw string.
+                // Unparseable arguments become a machine-detectable sentinel
+                // instead of a silent string fallback, so the dispatch layer
+                // can tell the model its JSON was invalid rather than
+                // reporting a misleading "missing parameter" error.
                 let arguments = serde_json::from_str::<serde_json::Value>(&tc.arguments)
-                    .unwrap_or(serde_json::Value::String(tc.arguments));
+                    .unwrap_or_else(|e| {
+                        serde_json::json!({
+                            JSON_PARSE_ERROR_KEY: e.to_string(),
+                            "__raw_arguments__": tc.arguments,
+                        })
+                    });
                 blocks.push(ContentBlock::ToolCall {
                     id: tc.id,
                     name: tc.name,

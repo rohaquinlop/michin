@@ -591,6 +591,7 @@ async fn run_single_turn(
                 // In plan mode, edit/mutating-bash are blocked. read/write (for plans) allowed.
                 let plan_mode = state.plan_mode;
                 let mut allowed = Vec::new();
+                let mut rejected: Vec<(ToolCall, String)> = Vec::new();
                 for tc in &tool_calls {
                     let decision = command_policy::evaluate_tool_call(
                         tc,
@@ -613,26 +614,31 @@ async fn run_single_turn(
                     );
                     if decision.decision == crate::types::SafetyDecisionKind::Allowed {
                         allowed.push(tc.clone());
+                    } else {
+                        rejected.push((tc.clone(), decision.details.clone()));
                     }
                 }
 
-                if allowed.is_empty() {
-                    state.last_turn_end_reason = Some(TurnEndReason::SafetyRejected);
-                    let _ = event_tx.send(AgentEvent::TurnTerminated {
-                        reason: TurnEndReason::SafetyRejected,
-                        details: "all tool calls rejected by command policy".to_string(),
-                        turn: turn_index,
-                        round: tool_round,
-                    });
-                    state.push_run_event(
-                        "turn_terminated",
-                        [
-                            ("turn".to_string(), turn_index.to_string()),
-                            ("round".to_string(), tool_round.to_string()),
-                            ("reason".to_string(), "SafetyRejected".to_string()),
-                        ],
-                    );
-                    return Ok(());
+                // Every rejected call still gets a ToolResult: providers require
+                // each tool_call_id to be answered, and the model can only pick
+                // a different approach if it's told why the call didn't run.
+                if !rejected.is_empty() {
+                    let now = now_ms();
+                    for (tc, reason) in &rejected {
+                        state.messages.push(Message::ToolResult {
+                            tool_call_id: tc.id.clone(),
+                            tool_name: tc.name.clone(),
+                            content: vec![ContentBlock::text(format!(
+                                "Blocked by safety policy: {reason}. This command was not \
+                                 executed. Do not retry this exact command — choose a \
+                                 different, non-destructive approach, or ask the user to \
+                                 run it manually."
+                            ))],
+                            is_error: true,
+                            details: None,
+                            timestamp: now,
+                        });
+                    }
                 }
 
                 tools::execute_tool_calls(
@@ -1265,7 +1271,15 @@ async fn summarize_compacted_messages(
 
     let context = Context {
         system: Some(vec![ContentBlock::text(
-            "Summarize compacted coding-agent conversation context. Preserve concrete user goals, files, commands, tool results, decisions, unresolved tasks, constraints, and current project state. Be concise but specific. Do not invent facts.",
+            "Summarize this coding-agent conversation so work can continue with full context. \
+             Do not invent facts — omit a section entirely if the transcript has nothing for it. \
+             Be concise but specific: keep exact file paths, commands, and identifiers. \
+             Use exactly this structure:\n\n\
+             ## Goal\n<what the user asked for, in their own terms>\n\n\
+             ## Files touched\n<path — what changed or was inspected and why, one line each>\n\n\
+             ## Commands run\n<command — result, one line each>\n\n\
+             ## Decisions made\n<bullet list>\n\n\
+             ## Unresolved / next steps\n<bullet list — be specific: file, function, what's left>",
         )]),
         messages: vec![Message::User {
             content: vec![ContentBlock::text(format!(
@@ -1453,7 +1467,7 @@ fn add_jitter(delay_ms: u64) -> u64 {
 /// Always includes at least a partial portion of the first text block,
 /// capped at `cap_tokens` tokens (4 chars per token heuristic).
 /// Replaces the content with a truncated version plus a note.
-fn shrink_tool_content(content: &mut Vec<ContentBlock>, cap_tokens: u32) {
+fn shrink_tool_content(tool_name: &str, content: &mut Vec<ContentBlock>, cap_tokens: u32) {
     let tokens: u32 = content
         .iter()
         .map(|b| match b {
@@ -1480,8 +1494,20 @@ fn shrink_tool_content(content: &mut Vec<ContentBlock>, cap_tokens: u32) {
         }
     }
 
+    // Recovery hint must match the producing tool — "use read" is wrong
+    // advice for command/search output that has no file to re-read.
+    let hint = match tool_name {
+        "read" => "call `read` again with a higher `offset` to see the rest",
+        "bash" => {
+            "re-run the command piped through `grep`/`head` to narrow the output if you need it again"
+        }
+        "grep" | "find" => {
+            "re-run the search with a narrower `path` or `query` if you need the rest"
+        }
+        _ => "re-run the tool call if you need the full result again",
+    };
     *content = vec![ContentBlock::text(format!(
-        "[Output truncated from ~{tokens} tokens to ~{cap_tokens}. Use 'read' tool to re-read full output if needed.]\n{truncated}"
+        "[Earlier `{tool_name}` output truncated from ~{tokens} tokens to ~{cap_tokens} to save context — {hint}.]\n{truncated}"
     ))];
 }
 
@@ -1497,7 +1523,10 @@ fn shrink_recent_tool_results(state: &mut AgentState, cap_tokens: u32) {
         .take_while(|m| matches!(m, Message::ToolResult { .. }))
     {
         let Message::ToolResult {
-            content, is_error, ..
+            tool_name,
+            content,
+            is_error,
+            ..
         } = msg
         else {
             continue;
@@ -1505,7 +1534,8 @@ fn shrink_recent_tool_results(state: &mut AgentState, cap_tokens: u32) {
         if *is_error {
             continue;
         }
-        shrink_tool_content(content, cap_tokens);
+        let tool_name = tool_name.clone();
+        shrink_tool_content(&tool_name, content, cap_tokens);
     }
 }
 
@@ -1525,12 +1555,14 @@ fn post_response_compaction_check(state: &mut AgentState, config: &AgentLoopConf
         let aggressive_cap = (config.compaction.tool_result_cap_tokens / 2).max(500);
         for msg in state.messages.iter_mut() {
             if let Message::ToolResult {
+                tool_name,
                 content,
                 is_error: false,
                 ..
             } = msg
             {
-                shrink_tool_content(content, aggressive_cap);
+                let tool_name = tool_name.clone();
+                shrink_tool_content(&tool_name, content, aggressive_cap);
             }
         }
         tracing::debug!(

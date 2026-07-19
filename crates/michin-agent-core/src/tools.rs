@@ -221,6 +221,28 @@ async fn run_tool(
     event_tx: &tokio::sync::broadcast::Sender<AgentEvent>,
     watchdog: &ToolWatchdogConfig,
 ) -> Result<ToolResult, AgentError> {
+    // Arguments that failed JSON parsing carry a sentinel (see
+    // michin_ai::JSON_PARSE_ERROR_KEY). Report the real problem instead of
+    // letting the tool surface a misleading "missing parameter" error.
+    if let Some(parse_err) = tool_call
+        .arguments
+        .get(michin_ai::JSON_PARSE_ERROR_KEY)
+        .and_then(|v| v.as_str())
+    {
+        return Ok(ToolResult {
+            tool_call_id: tool_call.id.clone(),
+            tool_name: tool_call.name.clone(),
+            content: vec![michin_ai::ContentBlock::text(format!(
+                "Your tool call arguments were not valid JSON ({parse_err}). \
+                 Re-emit this call with a single valid JSON object matching the \
+                 tool's parameter schema — no comments, no trailing commas, no \
+                 extra text."
+            ))],
+            details: None,
+            is_error: true,
+        });
+    }
+
     let tool = state
         .tools
         .iter()

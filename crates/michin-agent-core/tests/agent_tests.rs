@@ -403,6 +403,178 @@ async fn test_agent_retries_empty_assistant_turn() {
 }
 
 #[tokio::test]
+async fn test_policy_rejected_tool_call_gets_error_result_and_turn_continues() {
+    let model = test_model();
+
+    // Round 1: a destructive bash call (always rejected by command policy).
+    // Round 2: the model recovers with text — only reachable if the loop
+    // continues past a fully-rejected round instead of hard-terminating.
+    let mock = MockProvider::new(vec![
+        vec![
+            AssistantMessageEvent::ToolCallStart {
+                id: "call_danger".into(),
+                name: "bash".into(),
+            },
+            AssistantMessageEvent::tool_call_delta("call_danger", r#"{"command":"rm -rf /"}"#),
+            AssistantMessageEvent::ToolCallEnd {
+                id: "call_danger".into(),
+            },
+            AssistantMessageEvent::Done {
+                stop_reason: StopReason::ToolUse,
+                usage: None,
+            },
+        ],
+        vec![
+            AssistantMessageEvent::text_delta("Understood, I won't do that"),
+            AssistantMessageEvent::Done {
+                stop_reason: StopReason::Stop,
+                usage: None,
+            },
+        ],
+    ]);
+    let registry = make_registry(mock);
+    let catalog = Arc::new(TestModelCatalog {
+        models: vec![model.clone()],
+    });
+
+    let agent = Agent::new(
+        model,
+        registry,
+        catalog.list().into_iter().cloned().collect(),
+    );
+    agent
+        .add_tool(Arc::new(MockTool::new("bash", ToolExecutionMode::Parallel)))
+        .await;
+
+    agent
+        .prompt(vec![ContentBlock::text("clean the disk")])
+        .await
+        .unwrap();
+
+    let state = agent.state().await;
+
+    let rejection = state
+        .messages
+        .iter()
+        .find_map(|msg| match msg {
+            Message::ToolResult {
+                tool_call_id,
+                content,
+                is_error,
+                ..
+            } if tool_call_id == "call_danger" => Some((content, *is_error)),
+            _ => None,
+        })
+        .expect("rejected tool call must still get a ToolResult");
+
+    assert!(rejection.1, "rejection result must be an error");
+    let text = rejection
+        .0
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("Blocked by safety policy"),
+        "rejection must explain itself: {text}"
+    );
+
+    let final_text = state
+        .messages
+        .iter()
+        .rev()
+        .find_map(|msg| match msg {
+            Message::Assistant { content, .. } => content.iter().find_map(|b| match b {
+                ContentBlock::Text { text } => Some(text.clone()),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("turn must continue to a follow-up assistant message");
+    assert!(final_text.contains("Understood"));
+}
+
+#[tokio::test]
+async fn test_invalid_json_tool_arguments_get_clear_error_result() {
+    let model = test_model();
+
+    let mock = MockProvider::new(vec![
+        vec![
+            AssistantMessageEvent::ToolCallStart {
+                id: "call_bad".into(),
+                name: "mock".into(),
+            },
+            AssistantMessageEvent::tool_call_delta("call_bad", "{not valid json"),
+            AssistantMessageEvent::ToolCallEnd {
+                id: "call_bad".into(),
+            },
+            AssistantMessageEvent::Done {
+                stop_reason: StopReason::ToolUse,
+                usage: None,
+            },
+        ],
+        vec![
+            AssistantMessageEvent::text_delta("Retrying with valid JSON"),
+            AssistantMessageEvent::Done {
+                stop_reason: StopReason::Stop,
+                usage: None,
+            },
+        ],
+    ]);
+    let registry = make_registry(mock);
+    let catalog = Arc::new(TestModelCatalog {
+        models: vec![model.clone()],
+    });
+
+    let agent = Agent::new(
+        model,
+        registry,
+        catalog.list().into_iter().cloned().collect(),
+    );
+    agent
+        .add_tool(Arc::new(MockTool::new("mock", ToolExecutionMode::Parallel)))
+        .await;
+
+    agent
+        .prompt(vec![ContentBlock::text("do the thing")])
+        .await
+        .unwrap();
+
+    let state = agent.state().await;
+    let result_text = state
+        .messages
+        .iter()
+        .find_map(|msg| match msg {
+            Message::ToolResult {
+                tool_call_id,
+                content,
+                is_error,
+                ..
+            } if tool_call_id == "call_bad" => {
+                assert!(is_error, "invalid-JSON result must be an error");
+                content.iter().find_map(|b| match b {
+                    ContentBlock::Text { text } => Some(text.clone()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .expect("invalid-JSON tool call must get a ToolResult");
+
+    assert!(
+        result_text.contains("not valid JSON"),
+        "error must name the real problem, got: {result_text}"
+    );
+    assert!(
+        !result_text.contains("result from"),
+        "the tool itself must never execute on unparseable arguments"
+    );
+}
+
+#[tokio::test]
 async fn test_agent_allows_long_progressive_tool_runs_without_round_cap() {
     let model = test_model();
     let mut responses: Vec<Vec<AssistantMessageEvent>> = Vec::new();
@@ -542,10 +714,11 @@ async fn test_agent_stops_repeated_identical_tool_call_loop() {
     let mut saw_repeat_guard_error = false;
     loop {
         match rx.recv().await.unwrap() {
-            AgentEvent::Error { message } => {
-                if message.contains("stopped repeating") || message.contains("repeated identical") {
-                    saw_repeat_guard_error = true;
-                }
+            AgentEvent::Error { message }
+                if message.contains("stopped repeating")
+                    || message.contains("repeated identical") =>
+            {
+                saw_repeat_guard_error = true;
             }
             AgentEvent::AgentEnd { .. } => break,
             _ => {}
@@ -727,10 +900,9 @@ async fn test_agent_abort() {
     let agent_clone = agent.clone();
 
     let handle = tokio::spawn(async move {
-        let result = agent_clone
+        agent_clone
             .prompt(vec![ContentBlock::text("Say something long")])
-            .await;
-        result
+            .await
     });
 
     // Wait for prompt to start, then abort.
@@ -1499,7 +1671,7 @@ async fn test_compaction_pause_guard() {
         "first turn should compact exactly once"
     );
     // Drain any remaining events from the channel (e.g. AgentEnd spawn)
-    while let Ok(_) = rx.try_recv() {}
+    while rx.try_recv().is_ok() {}
 
     // Turn 2: should compact again (consecutive_compacts = 2, hits threshold).
     let agent2 = agent.clone();

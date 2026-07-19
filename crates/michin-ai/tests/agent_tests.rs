@@ -156,6 +156,38 @@ mod event {
     }
 
     #[test]
+    fn test_invalid_json_arguments_become_parse_error_sentinel() {
+        let mut acc = EventAccumulator::new();
+        acc.feed(&AssistantMessageEvent::ToolCallStart {
+            id: "call_1".into(),
+            name: "read".into(),
+        });
+        acc.feed(&AssistantMessageEvent::ToolCallDelta {
+            id: "call_1".into(),
+            arguments: "{not json".into(),
+        });
+        acc.feed(&AssistantMessageEvent::ToolCallEnd {
+            id: "call_1".into(),
+        });
+
+        let blocks = acc.content_blocks();
+        assert_eq!(blocks.len(), 1);
+        let ContentBlock::ToolCall { arguments, .. } = &blocks[0] else {
+            panic!("expected ToolCall block");
+        };
+        assert!(
+            arguments
+                .get(michin_ai::event::JSON_PARSE_ERROR_KEY)
+                .is_some(),
+            "unparseable arguments must carry the parse-error sentinel: {arguments}"
+        );
+        assert_eq!(
+            arguments["__raw_arguments__"],
+            serde_json::json!("{not json")
+        );
+    }
+
+    #[test]
     fn test_done_tool_use_not_downgraded_by_later_stop() {
         let mut acc = EventAccumulator::new();
         acc.feed(&AssistantMessageEvent::Done {
@@ -295,7 +327,6 @@ mod replay {
 mod types {
     use michin_ai::types::approximate_token_count;
     use michin_ai::{ContentBlock, Message};
-    use serde_json;
 
     #[test]
     fn test_approximate_token_count() {
