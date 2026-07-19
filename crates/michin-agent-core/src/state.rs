@@ -340,10 +340,11 @@ mod tests {
         assert!((stats.effective_hit_ratio() - 0.9).abs() < f64::EPSILON);
 
         // hit_ratio and effective_hit_ratio diverge when non-cached tokens exist.
-        let mut stats2 = CacheStats::default();
-        stats2.total_cache_read_tokens = 500;
-        stats2.total_cache_write_tokens = 0;
-        stats2.total_input_tokens = 2000;
+        let stats2 = CacheStats {
+            total_cache_read_tokens: 500,
+            total_cache_write_tokens: 0,
+            total_input_tokens: 2000,
+        };
         assert!((stats2.hit_ratio() - 1.0).abs() < f64::EPSILON);
         assert!((stats2.effective_hit_ratio() - 0.25).abs() < f64::EPSILON);
     }

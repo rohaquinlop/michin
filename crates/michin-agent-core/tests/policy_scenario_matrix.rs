@@ -197,8 +197,10 @@ async fn scenario_repeated_tool_signature_stops_loop() {
             sleep_ms: 0,
         }))
         .await;
-    let mut cfg = AgentLoopConfig::default();
-    cfg.max_same_tool_call_repeats = Some(2);
+    let cfg = AgentLoopConfig {
+        max_same_tool_call_repeats: Some(2),
+        ..Default::default()
+    };
     agent.set_config(cfg);
     agent
         .prompt(vec![ContentBlock::text("implement this")])

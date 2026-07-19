@@ -35,7 +35,7 @@ fn editor_text(ed: &Editor) -> String {
 fn cursor_at_end(ed: &Editor) -> bool {
     // After set_text, cursor should be at the end.
     // Since tui-textarea positions cursor at end of text via set_text impl.
-    editor_text(ed).len() > 0
+    !editor_text(ed).is_empty()
 }
 
 // ── Cursor navigation ──
@@ -1328,7 +1328,7 @@ fn long_path_without_spaces_wraps_and_stays_visible() {
 
     // Render and verify ALL content rows have text.
     let area = Rect::new(0, 0, width, h);
-    let backend = TestBackend::new(width.into(), h.into());
+    let backend = TestBackend::new(width, h);
     let mut terminal = Terminal::new(backend).unwrap();
     terminal.draw(|f| ed.render(area, f)).unwrap();
 
@@ -1355,7 +1355,7 @@ fn long_url_without_spaces_wraps_correctly() {
     assert!(h > 2 + 2, "URL should wrap: height {h}");
 
     let area = Rect::new(0, 0, width, h);
-    let backend = TestBackend::new(width.into(), h.into());
+    let backend = TestBackend::new(width, h);
     let mut terminal = Terminal::new(backend).unwrap();
     terminal.draw(|f| ed.render(area, f)).unwrap();
 
@@ -1389,7 +1389,7 @@ fn single_char_width_terminal_wraps_every_char() {
     assert_eq!(h, 7);
 
     let area = Rect::new(0, 0, width, h);
-    let backend = TestBackend::new(width.into(), h.into());
+    let backend = TestBackend::new(width, h);
     let mut terminal = Terminal::new(backend).unwrap();
     terminal.draw(|f| ed.render(area, f)).unwrap();
 
