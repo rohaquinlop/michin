@@ -46,7 +46,7 @@ JSONL entries: `user`, `assistant`, `toolResult`, `model_change`, `thinking_leve
 
 ## Config and Auth
 
-- Config: `~/.michin/config.toml` (model default, thinking default, agent safety, compaction, retry, provider, profile, theme).
+- Config: `~/.michin/config.toml` (model default, thinking default, agent safety, compaction, retry, provider, bash timeouts, theme).
 - Auth: `~/.michin/auth.json` with env var fallback. OAuth tokens auto-refresh.
 - Supported providers: OpenAI, OpenAI Codex, DeepSeek, OpenCode, Xiaomi MiMo.
 

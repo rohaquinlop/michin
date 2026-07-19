@@ -331,7 +331,6 @@ Config lives at `~/.michin/config.toml`.
 ```toml
 theme = "default"
 working_dir = "/path/to/project"
-profile = "safe"
 
 [model]
 default = "gpt-5.5"
@@ -354,6 +353,7 @@ base_delay_ms = 1000
 
 [provider]
 timeout_ms = 120000
+stream_idle_timeout_ms = 90000
 
 [agent]
 max_same_tool_call_repeats = 6
@@ -361,18 +361,18 @@ tool_stall_warning_ms = 8000
 provider_fallback_chain = []
 provider_failure_threshold = 3
 provider_open_cooldown_ms = 30000
+command_policy_strict = true
 
-[profile_overrides]
-# Override profile-specific defaults. All fields optional.
-# max_retries = 3
-# command_policy_strict = false
+[bash]
+exec_timeout_ms = 300000
+exec_timeout_max_ms = 900000
+idle_timeout_ms = 180000
 ```
 
-Available fields:
+Every field has a sensible default — an empty config file is valid, and every field is always honored when set.
 
 - `theme` (string, optional): TUI theme name. Built-ins: `default`, `monokai`. User themes placed in `~/.michin/themes/*.toml` are also available (see [Themes](#themes)).
 - `working_dir` (string/path, optional): Working directory override in config. Note: current CLI behavior uses `--working-dir` (or current shell dir) and does not currently read this field.
-- `profile` (string, default: `"safe"`): Runtime hardening profile. Options: `dev` (lenient, permissive), `safe` (default, balanced), `prod` (strict, aggressive limits).
 - `[model].default` (string, optional): default model ID when `--model` is not provided.
 - `[model].providers` (map<string,string>, default: `{}`): per-provider model defaults map (for example `openai`, `openai-codex`, `deepseek`, `opencode`).
 - `[thinking].default` (string, optional): default thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
@@ -385,13 +385,21 @@ Available fields:
 - `[retry].max_retries` (u32, default: `2`): retry attempts for retryable provider errors.
 - `[retry].base_delay_ms` (u64, default: `1000`): exponential backoff base delay in milliseconds.
 - `[provider].timeout_ms` (u64, default: `120000`): bounds request setup only (connect + response headers), in milliseconds. It does **not** cap total stream duration — long generations may legitimately run past it.
+- `[provider].stream_idle_timeout_ms` (u64, default: `90000`): max gap between stream events once a response is streaming. A healthy stream emits deltas continuously while generating; a gap this long means a dead connection and triggers a retry. Raise it if a provider legitimately pauses the stream longer without keep-alives.
 - `[agent].max_same_tool_call_repeats` (u32, default: `6`): primary loop guard; maximum repeated identical tool-call signatures in one turn before aborting that loop.
 - `[agent].tool_stall_warning_ms` (u64, default: `8000`): warn if a tool execution stalls longer than this.
 - `[agent].provider_fallback_chain` (string[], default: `[]`): optional fallback model IDs in preference order.
 - `[agent].provider_failure_threshold` (u32, default: `3`): circuit breaker failure threshold.
 - `[agent].provider_open_cooldown_ms` (u64, default: `30000`): circuit breaker open cooldown in ms.
-- `[profile_overrides]` (table, optional): override individual profile defaults. All fields optional: `max_retries`, `base_delay_ms`, `provider_timeout_ms`, `stream_idle_timeout_ms`, `tool_stall_warning_ms`, `provider_fallback_chain`, `provider_failure_threshold`, `provider_open_cooldown_ms`, `max_same_tool_call_repeats`, `command_policy_strict`.
-- `stream_idle_timeout_ms` (u64, default: `90000`, via `[profile_overrides]`): max gap between stream events once a response is streaming. A healthy stream emits deltas continuously while generating; a gap this long means a dead connection and triggers a retry. Raise it if a provider legitimately pauses the stream longer without keep-alives.
+- `[agent].command_policy_strict` (bool, default: `true`): block destructive commands (`rm -rf` against dangerous targets, `mkfs`, `shutdown`, force pushes). Set to `false` only if you fully trust the model and your backups.
+
+Bash timeout policy (`[bash]` section; killed process groups get SIGTERM → 2s grace → SIGKILL, and the model receives the partial output captured so far):
+
+- `[bash].idle_timeout_ms` (u64, default: `180000` = 3 min): the primary hang detector — kill a command after this long with **no output** (stdin wait, dead network call, foreground server). A command that keeps printing is never idle-killed. `0` disables.
+- `[bash].exec_timeout_ms` (u64, default: `300000` = 5 min): default wall-clock cap when the model does not pass an explicit `timeout_ms`. `0` disables.
+- `[bash].exec_timeout_max_ms` (u64, default: `900000` = 15 min): upper bound for a model-requested per-call `timeout_ms`.
+
+The bash tool exposes a `timeout_ms` parameter so the model can raise the limit for long builds/test suites (clamped to `exec_timeout_max_ms`); an explicit `timeout_ms` replaces both the default cap and the idle kill for that command, since a declared budget covers long silent phases like link steps. The effective limits are rendered into the tool description at session start.
 
 Auth note:
 
