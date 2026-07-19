@@ -1,6 +1,7 @@
 use michin::system_prompt::{
-    EXTENSION_CREATION_GUARDRAILS, RESPONSE_CONTRACT, apply_system_prompt_overrides,
-    build_tools_prompt, discover_nested_agents, is_ignorable_dir,
+    EXTENSION_CREATION_GUARDRAILS, PLAN_MODE_CONTRACT, RESPONSE_CONTRACT, SystemPromptConfig,
+    apply_system_prompt_overrides, build_system_prompt, build_tools_prompt, discover_nested_agents,
+    is_ignorable_dir,
 };
 use std::path::Path;
 
@@ -56,6 +57,58 @@ fn response_contract_has_resource_section() {
         RESPONSE_CONTRACT.contains("## Resources"),
         "Response contract must reference resources"
     );
+}
+
+#[test]
+fn plan_mode_contract_only_references_real_tools() {
+    assert!(
+        !PLAN_MODE_CONTRACT.contains("web_search"),
+        "plan mode must not advertise a nonexistent web_search tool"
+    );
+    assert!(
+        !PLAN_MODE_CONTRACT.contains("web_fetch"),
+        "plan mode must not advertise a nonexistent web_fetch tool"
+    );
+}
+
+#[test]
+fn response_contract_has_weak_model_guardrails() {
+    assert!(RESPONSE_CONTRACT.contains("## Verify Before Reporting Done"));
+    assert!(RESPONSE_CONTRACT.contains("Only call tools listed in Available Tools"));
+}
+
+#[test]
+fn response_contract_does_not_duplicate_tool_selection() {
+    // The canonical tool-selection mapping lives in build_tools_prompt only.
+    assert!(!RESPONSE_CONTRACT.contains("## Tool Selection"));
+}
+
+#[test]
+fn bash_description_does_not_promise_temp_file() {
+    let tools_prompt = build_tools_prompt(Path::new("."));
+    assert!(
+        !tools_prompt.contains("temp file\n") && !tools_prompt.contains("saved to a temp file"),
+        "bash description must not claim truncated output is saved to a temp file"
+    );
+}
+
+#[test]
+fn edit_description_has_recovery_recipe() {
+    let tools_prompt = build_tools_prompt(Path::new("."));
+    assert!(tools_prompt.contains("copied verbatim"));
+}
+
+#[tokio::test]
+async fn system_prompt_is_byte_stable_within_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = SystemPromptConfig {
+        model_id: "deepseek-v4-pro",
+        thinking_level: Some("medium"),
+        max_context_window: None,
+    };
+    let a = serde_json::to_string(&build_system_prompt(dir.path(), &config).await).unwrap();
+    let b = serde_json::to_string(&build_system_prompt(dir.path(), &config).await).unwrap();
+    assert_eq!(a, b, "system prompt must be byte-stable across turns");
 }
 
 #[test]

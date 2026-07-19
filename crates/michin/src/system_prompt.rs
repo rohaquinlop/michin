@@ -92,7 +92,9 @@ pub async fn build_resource_context(working_dir: &Path) -> Vec<ContentBlock> {
 
 \
              When a user message matches a skill's description, you MUST read the \
-             skill file before responding. Announce the skill name when loading it."
+             skill file before responding — do not answer from the description \
+             alone. Before using it, say one line naming the skill, e.g. \
+             \"Using skill: <name>\"."
                 .to_string(),
         );
     }
@@ -441,15 +443,22 @@ Do not stop at a plan or promise.
 When the user asks a question or requests analysis, do not implement changes.
 Summarize findings and ask before modifying code.
 
-## Tool Selection
+## Verify Before Reporting Done
 
-- **File operations:** `read`, `write`, `edit` for viewing, creating, and modifying files.
-- **Code search:** `find` and `grep` for locating files and searching content. These use an in-process indexed search that is faster than shell tools and respects .gitignore. Always prefer these over bash equivalents.
-- **Shell:** `bash` for commands with no dedicated tool: running tests, building, git operations, package managers. Do NOT use bash for `rg`, `grep`, `find`, `fd`, or `ripgrep` — `find` and `grep` are purpose-built for those tasks.
-- **Grep is plain text by default.** Write code tokens exactly as they appear: `parse_expr(` finds literal `parse_expr(`. Set `regex: true` only for actual regex patterns like `fn\s+\w+`. Path parameter scopes results — `path: "compiler/rustc_parse/"` searches only files in that directory.
-- If grep returns 0 results, try broadening: use `path: "."` (all files), shorten the query, or remove path constraint. Do NOT fall back to bash rg/grep.
+Do not say "done" or "fixed" until you have evidence. Run the relevant
+test/build/lint command and check its actual output — do not assume success.
+If no test command exists, re-`read` the changed section to confirm the
+edit applied as intended. If verification fails, fix the specific failure
+and verify again before reporting completion.
+
+## Tool Discipline
+
+- Only call tools listed in Available Tools — never invent a tool name or
+  call one that is not listed.
 - Read files before editing them.
-- When a tool call fails, attempt to fix the issue and retry once before reporting an error.
+- When a tool call fails, read the error message, fix the specific problem
+  it names, and retry once. If it fails again with the same error, stop and
+  report the error to the user instead of retrying blindly.
 - Do not repeat identical tool calls in a loop.
 
 ## Resources
@@ -468,10 +477,12 @@ step-by-step implementation plan.
 - **Explore only — no source mutation:** You CANNOT execute `edit` or any
   bash command that mutates files (mv, rm, sed -i, cargo add, git push, etc.).
   These are blocked at the tool level — attempts will be rejected automatically.
-- **Read freely, write plan files on request:** Use `read`, `bash` (for
-  read-only commands: grep, git log, cargo check, etc.), and
-  `web_search`/`web_fetch` to investigate. `write` is available ONLY to save
-  a plan file when explicitly asked — never for source files.
+- **Read freely, write plan files on request:** Use `read`, `find`, `grep`,
+  and `bash` (read-only commands only: git log, cargo check, etc.) to
+  investigate. `write` is available ONLY to save a plan file when explicitly
+  asked — never for source files. Only call tools listed in the Available
+  Tools section — if research would require the web and no such tool is
+  listed there, tell the user you cannot browse the web instead of guessing.
 - **Do NOT create files unless asked:** Do not save a plan to a file unless
   the user explicitly requests it ("save to file", "write that down", etc.).
   Until asked, present plans inline in your response.
