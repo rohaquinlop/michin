@@ -87,15 +87,17 @@ mod rpc {
     #[tokio::test]
     async fn resolve_auth_for_model_falls_back_to_authenticated_provider() {
         let catalog = BuiltInCatalog::new();
-        let mut cfg = MichiNConfig::default();
-        cfg.auth = AuthConfig {
-            tokens: vec![ProviderToken {
-                provider: "openai-codex".into(),
-                token: "codex-token".into(),
-                expires_at: None,
-                obtained_at: 1,
-            }],
-            oauth_tokens: vec![],
+        let cfg = MichiNConfig {
+            auth: AuthConfig {
+                tokens: vec![ProviderToken {
+                    provider: "openai-codex".into(),
+                    token: "codex-token".into(),
+                    expires_at: None,
+                    obtained_at: 1,
+                }],
+                oauth_tokens: vec![],
+            },
+            ..Default::default()
         };
 
         let (model, key) = resolve_auth_for_model(&cfg, &catalog, "gpt-5.5")
@@ -205,15 +207,13 @@ mod execution_continuity {
                     Message::ToolResult { tool_call_id, .. } => {
                         pending.remove(tool_call_id);
                     }
-                    Message::User { .. } => {
-                        if !pending.is_empty() {
-                            return Ok(Box::pin(futures::stream::iter(vec![
-                                AssistantMessageEvent::Error {
-                                    code: "invalid_replay".into(),
-                                    message: "orphan tool call replayed".into(),
-                                },
-                            ])));
-                        }
+                    Message::User { .. } if !pending.is_empty() => {
+                        return Ok(Box::pin(futures::stream::iter(vec![
+                            AssistantMessageEvent::Error {
+                                code: "invalid_replay".into(),
+                                message: "orphan tool call replayed".into(),
+                            },
+                        ])));
                     }
                     _ => {}
                 }
@@ -275,7 +275,7 @@ mod execution_continuity {
                     })
                     .unwrap_or_default();
 
-                let has_execute_guardrail = system.contains("the full");
+                let has_execute_guardrail = system.contains("# Available Tools");
                 let has_function_calling_guardrail = system.contains("function-calling");
 
                 if has_execute_guardrail

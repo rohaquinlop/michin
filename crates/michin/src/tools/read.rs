@@ -27,9 +27,11 @@ impl AgentTool for ReadTool {
 
     fn description(&self) -> &str {
         "Read the contents of a file. Supports text files and images (jpg, png, gif, webp). \
-         Images are sent as attachments. For text files, output is truncated to 2000 lines or \
-         50KB (whichever is hit first). Use offset/limit for large files. When you need the \
-         full file, continue with offset until complete."
+         Images are sent as attachments. Text output prefixes each line with its 1-indexed \
+         line number and a tab (the prefix is NOT part of the file content). Output is \
+         truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for \
+         large files; when more of the file remains, a footer states the next offset to \
+         continue from."
     }
 
     fn label(&self) -> &str {
@@ -132,11 +134,28 @@ impl AgentTool for ReadTool {
             std::cmp::min(start + l as usize, total_lines)
         });
 
-        let selected: String = if start >= total_lines {
+        let mut selected: String = if start >= total_lines {
             String::new()
         } else {
-            lines[start..end].join("\n")
+            lines[start..end]
+                .iter()
+                .enumerate()
+                .map(|(i, line)| format!("{:>6}\t{}", start + i + 1, line))
+                .collect::<Vec<_>>()
+                .join("\n")
         };
+
+        // In-content pagination footer: `details` never reaches the model,
+        // so the continuation offset has to live in the text itself.
+        if end < total_lines {
+            selected.push_str(&format!(
+                "\n\n[Showing lines {}-{} of {} total. Call `read` again with offset={} to continue.]",
+                start + 1,
+                end,
+                total_lines,
+                end + 1
+            ));
+        }
 
         let mut result = ToolResult {
             tool_call_id: tool_call_id.into(),
