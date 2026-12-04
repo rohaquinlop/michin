@@ -412,12 +412,14 @@ mod execution_continuity {
         agent.add_tool(Arc::new(MockTool)).await;
 
         let wd = std::env::current_dir().expect("cwd");
+        let tools = agent.state().await.tools.clone();
         let system = build_system_prompt(
             &wd,
             &SystemPromptConfig {
                 model_id: "test-model",
                 thinking_level: Some("medium"),
                 max_context_window: Some(250_000),
+                tools: &tools,
             },
         )
         .await;

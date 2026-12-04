@@ -3,13 +3,93 @@ use michin::system_prompt::{
     apply_system_prompt_overrides, build_system_prompt, build_tools_prompt, discover_nested_agents,
     is_ignorable_dir,
 };
+use michin::tools::{ToolContext, builtin_tools};
+use michin_agent_core::types::AgentTool;
 use std::path::Path;
+use std::sync::Arc;
+
+/// Tools registered in print and RPC mode (no FFF index).
+fn print_mode_tools() -> Vec<Arc<dyn AgentTool>> {
+    builtin_tools(ToolContext::new(".".into()), None)
+}
+
+/// Tools registered in interactive mode, where `find` and `grep` exist.
+fn interactive_tools() -> Vec<Arc<dyn AgentTool>> {
+    builtin_tools(ToolContext::new(".".into()), Some(Default::default()))
+}
+
+fn tool_description(name: &str) -> String {
+    interactive_tools()
+        .iter()
+        .find(|t| t.name() == name)
+        .map(|t| t.description().to_string())
+        .expect("builtin tool")
+}
 
 #[test]
 fn tools_prompt_uses_function_calling_not_xml() {
-    let s = build_tools_prompt(Path::new("."));
+    let s = build_tools_prompt(&print_mode_tools());
     assert!(s.contains("native function-calling"));
     assert!(!s.contains("XML invocation format"));
+}
+
+#[test]
+fn tools_prompt_without_indexed_search_allows_bash_search() {
+    let s = build_tools_prompt(&print_mode_tools());
+    assert!(!s.contains("- `find`: "));
+    assert!(!s.contains("**Code search:**"));
+    assert!(!s.contains("prefer\n  these over bash"));
+    assert!(!s.contains("Do NOT use bash to search"));
+    assert!(s.contains("searching files"));
+}
+
+#[test]
+fn tools_prompt_with_indexed_search_names_find_and_grep() {
+    let s = build_tools_prompt(&interactive_tools());
+    assert!(s.contains("- `find`: "));
+    assert!(s.contains("- `grep`: "));
+    assert!(s.contains("Do NOT use bash to search"));
+}
+
+#[test]
+fn tools_prompt_lists_every_registered_tool() {
+    let tools = print_mode_tools();
+    let s = build_tools_prompt(&tools);
+    for tool in &tools {
+        assert!(s.contains(&format!("- `{}`: ", tool.name())));
+    }
+}
+
+#[test]
+fn tools_prompt_has_no_parameter_schemas() {
+    let s = build_tools_prompt(&interactive_tools());
+    assert!(!s.contains("Parameters:"));
+    assert!(!s.contains("\"properties\""));
+}
+
+#[tokio::test]
+async fn system_prompt_is_at_least_25_percent_smaller() {
+    const BEFORE_CHARS: usize = 5_308;
+    let dir = tempfile::tempdir().unwrap();
+    let tools = print_mode_tools();
+    let config = SystemPromptConfig {
+        model_id: "deepseek-v4-pro",
+        thinking_level: Some("medium"),
+        max_context_window: None,
+        tools: &tools,
+    };
+    let blocks = build_system_prompt(dir.path(), &config).await;
+    let len: usize = blocks
+        .iter()
+        .map(|b| match b {
+            michin_ai::ContentBlock::Text { text } => text.chars().count(),
+            _ => 0,
+        })
+        .sum();
+    assert!(
+        len * 4 <= BEFORE_CHARS * 3,
+        "system prompt is {len} chars; must be <= 75% of {BEFORE_CHARS}"
+    );
 }
 
 #[test]
@@ -85,26 +165,27 @@ fn response_contract_does_not_duplicate_tool_selection() {
 
 #[test]
 fn bash_description_does_not_promise_temp_file() {
-    let tools_prompt = build_tools_prompt(Path::new("."));
+    let description = tool_description("bash");
     assert!(
-        !tools_prompt.contains("temp file\n") && !tools_prompt.contains("saved to a temp file"),
+        !description.contains("temp file\n") && !description.contains("saved to a temp file"),
         "bash description must not claim truncated output is saved to a temp file"
     );
 }
 
 #[test]
 fn edit_description_has_recovery_recipe() {
-    let tools_prompt = build_tools_prompt(Path::new("."));
-    assert!(tools_prompt.contains("copied verbatim"));
+    assert!(tool_description("edit").contains("copied verbatim"));
 }
 
 #[tokio::test]
 async fn system_prompt_is_byte_stable_within_session() {
     let dir = tempfile::tempdir().unwrap();
+    let tools = interactive_tools();
     let config = SystemPromptConfig {
         model_id: "deepseek-v4-pro",
         thinking_level: Some("medium"),
         max_context_window: None,
+        tools: &tools,
     };
     let a = serde_json::to_string(&build_system_prompt(dir.path(), &config).await).unwrap();
     let b = serde_json::to_string(&build_system_prompt(dir.path(), &config).await).unwrap();

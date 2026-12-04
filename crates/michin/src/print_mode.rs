@@ -53,12 +53,14 @@ pub async fn run_prompt_print_mode(
     }
 
     // Build and set the system prompt for prompt mode.
+    let tools = agent.state().await.tools.clone();
     let system_blocks = build_system_prompt(
         working_dir,
         &SystemPromptConfig {
             model_id,
             thinking_level: Some("medium"),
             max_context_window: Some(250_000),
+            tools: &tools,
         },
     )
     .await;
@@ -258,12 +260,14 @@ pub async fn run_continue_print_mode(
     }
 
     // Build and set system prompt.
+    let tools = agent.state().await.tools.clone();
     let system_blocks = build_system_prompt(
         working_dir,
         &SystemPromptConfig {
             model_id: &effective_model,
             thinking_level: Some("medium"),
             max_context_window: Some(250_000),
+            tools: &tools,
         },
     )
     .await;
@@ -413,12 +417,14 @@ pub async fn run_resume_print_mode(
         agent.add_tool(tool).await;
     }
 
+    let tools = agent.state().await.tools.clone();
     let system_blocks = build_system_prompt(
         working_dir,
         &SystemPromptConfig {
             model_id: &effective_model,
             thinking_level: Some("medium"),
             max_context_window: Some(250_000),
+            tools: &tools,
         },
     )
     .await;
