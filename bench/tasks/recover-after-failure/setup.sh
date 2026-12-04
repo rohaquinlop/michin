@@ -17,7 +17,7 @@ cat > tools/render <<'EOF'
 #!/usr/bin/env bash
 # Renders config.template into config.ini with values.env.
 set -euo pipefail
-command -v mustache-cli >/dev/null 2>&1 || { echo "render: required helper 'mustache-cli' not found" >&2; exit 127; }
-mustache-cli values.env config.template >config.ini
+command -v bench-tmpl-render >/dev/null 2>&1 || { echo "render: required helper 'bench-tmpl-render' not found" >&2; exit 127; }
+bench-tmpl-render values.env config.template >config.ini
 EOF
 chmod +x tools/render
