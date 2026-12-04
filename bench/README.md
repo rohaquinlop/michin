@@ -29,7 +29,7 @@ MICHIN=target/release/michin bench/run.sh --model mimo-v2.6-pro --rounds 3 --lab
 | `input_tokens`, `cached_tokens`, `output_tokens` | Sums of `usage.input_tokens`, `usage.cache_read_tokens`, `usage.output_tokens` as the provider reported them |
 | `session`, `log` | Session JSONL path (`null` if none) and MichiN output log. Logs stay in `$TMPDIR` after the run. |
 
-The metrics come from the session JSONL that MichiN writes to `~/.michin/sessions/`. MichiN saves the session only when the agent finishes without an error; otherwise the metric fields are `null`, and `compare.sh` leaves those runs out of the token, turn, and tool-call means (they still count in `pass`). The bench sets no time limit per run.
+The metrics come from the session JSONL that MichiN writes to `~/.michin/sessions/`. MichiN saves the session only when the agent finishes. If the agent itself fails (provider failure, abort) or the process is killed, MichiN saves no session and exits non-zero. A tool call that fails during the run does not count as a failure. When there is no session, the metric fields are `null`, and `compare.sh` leaves those runs out of the token, turn, and tool-call means (they still count in `pass`). The bench sets no time limit per run.
 
 ## Compare
 

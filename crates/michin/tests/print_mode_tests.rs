@@ -1,0 +1,98 @@
+//! End-to-end print-mode tests against a fake MiMo server.
+
+use std::process::Command;
+
+use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+const FAILING_BASH_CALL: &str = r#"data: {"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"exit 3\"}"}}]},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+"#;
+
+const FINAL_ANSWER: &str = r#"data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"done"},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+"#;
+
+async fn read_request(stream: &mut TcpStream) {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let n = stream.read(&mut chunk).await.expect("read request");
+        if n == 0 {
+            return;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        let Some(header_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+            continue;
+        };
+        let headers = String::from_utf8_lossy(&buf[..header_end]).to_ascii_lowercase();
+        let content_length = headers
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length:"))
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        if buf.len() >= header_end + 4 + content_length {
+            return;
+        }
+    }
+}
+
+async fn serve(listener: TcpListener, bodies: Vec<&'static str>) {
+    for body in bodies {
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        read_request(&mut stream).await;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{body}"
+        );
+        stream
+            .write_all(response.as_bytes())
+            .await
+            .expect("write response");
+        stream.shutdown().await.expect("shutdown");
+    }
+}
+
+#[tokio::test]
+async fn prompt_exits_zero_after_recovered_tool_error() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base_url = format!("http://{}", listener.local_addr().expect("addr"));
+    let server = tokio::spawn(serve(listener, vec![FAILING_BASH_CALL, FINAL_ANSWER]));
+
+    let home = TempDir::new().expect("home dir");
+    let work = TempDir::new().expect("work dir");
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_michin"))
+            .env("HOME", home.path())
+            .env("MIMO_API_KEY", "test-key")
+            .env("MIMO_BASE_URL", &base_url)
+            .arg("-m")
+            .arg("mimo-v2.6-pro")
+            .arg("-C")
+            .arg(work.path())
+            .arg("prompt")
+            .arg("run the failing command")
+            .output()
+            .expect("run michin")
+    })
+    .await
+    .expect("join");
+    server.abort();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("[tool:bash] error"), "stderr: {stderr}");
+    assert!(
+        output.status.success(),
+        "status: {}\nstderr: {stderr}",
+        output.status
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "done");
+}
