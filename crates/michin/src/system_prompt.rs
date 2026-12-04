@@ -436,8 +436,9 @@ and verify again before reporting completion.
   call one that is not listed.
 - Read files before editing them.
 - When a tool call fails, read the error message, fix the specific problem
-  it names, and retry once. If it fails again with the same error, stop and
-  report the error to the user instead of retrying blindly.
+  it names, and retry once. If it fails again with the same error, try a
+  different approach instead of retrying blindly. Ask the user only for what
+  only the user can give: credentials, a decision, or missing access.
 - Do not repeat identical tool calls in a loop.
 
 ## Resources
