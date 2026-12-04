@@ -94,6 +94,7 @@ fn test_default_config_maps_to_agent_config() {
     assert_eq!(ac.stream_idle_timeout_ms, Some(90_000));
     assert_eq!(ac.provider_circuit_breaker.failure_threshold, 3);
     assert_eq!(ac.max_same_tool_call_repeats, Some(6));
+    assert!(ac.status_meter);
 }
 
 #[test]
@@ -103,11 +104,22 @@ fn test_explicit_settings_are_always_honored() {
     cfg.agent.command_policy_strict = false;
     cfg.agent.tool_stall_warning_ms = 20_000;
     cfg.provider.stream_idle_timeout_ms = 60_000;
+    cfg.agent.status_meter = false;
     let ac = to_agent_config(&cfg);
     assert_eq!(ac.retry.max_retries, 7);
     assert!(!ac.command_policy_strict);
     assert_eq!(ac.tool_watchdog.stall_warning_ms, 20_000);
     assert_eq!(ac.stream_idle_timeout_ms, Some(60_000));
+    assert!(!ac.status_meter);
+}
+
+#[test]
+fn test_agent_status_meter_parses_from_toml() {
+    let default: MichiNConfig = toml::from_str("[agent]\n").expect("empty agent section");
+    assert!(default.agent.status_meter);
+    let off: MichiNConfig =
+        toml::from_str("[agent]\nstatus_meter = false\n").expect("status_meter = false");
+    assert!(!off.agent.status_meter);
 }
 
 #[test]

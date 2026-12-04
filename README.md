@@ -362,6 +362,7 @@ provider_fallback_chain = []
 provider_failure_threshold = 3
 provider_open_cooldown_ms = 30000
 command_policy_strict = true
+status_meter = true
 
 [bash]
 exec_timeout_ms = 300000
@@ -392,6 +393,7 @@ Every field has a sensible default — an empty config file is valid, and every 
 - `[agent].provider_failure_threshold` (u32, default: `3`): circuit breaker failure threshold.
 - `[agent].provider_open_cooldown_ms` (u64, default: `30000`): circuit breaker open cooldown in ms.
 - `[agent].command_policy_strict` (bool, default: `true`): block destructive commands (`rm -rf` against dangerous targets, `mkfs`, `shutdown`, force pushes). Set to `false` only if you fully trust the model and your backups.
+- `[agent].status_meter` (bool, default: `true`): after each tool round, append one numbers-only line to the last tool result so the model sees its own usage: `[harness] turn <t> | context <c>/<window> tokens | total in <i> (cached <k>) out <o> | <m> min elapsed`. Counters cover the current prompt run. Set to `false` to disable.
 
 Bash timeout policy (`[bash]` section; killed process groups get SIGTERM → 2s grace → SIGKILL, and the model receives the partial output captured so far):
 
