@@ -186,8 +186,8 @@ impl AgentTool for ReadTool {
     }
 }
 
-// The raw "invalid UTF-8" io error gives the model no route forward; extracting
-// to disk and searching is the recovery path (Freehand paper, lesson 8).
+// The raw "invalid UTF-8" io error gives the model no route forward, so name the
+// shell extraction route instead.
 fn binary_file_message(path: &std::path::Path, ext: &str) -> String {
     let kind = if ext.is_empty() {
         "binary".to_string()
@@ -195,15 +195,11 @@ fn binary_file_message(path: &std::path::Path, ext: &str) -> String {
         format!("binary .{ext}")
     };
     let hint = if ext == "pdf" {
-        format!(
-            "For a PDF, run `pdftotext '{}' /tmp/out.txt` if `command -v pdftotext` finds it; \
-             otherwise use another installed converter.",
-            path.display()
-        )
+        "For a PDF, run `pdftotext <file> <out.txt>` if `command -v pdftotext` finds it; \
+         otherwise use another installed converter."
     } else {
         "Check its type with `file`, then use an installed converter for that format, \
          or `strings` for raw text."
-            .to_string()
     };
     format!(
         "read failed (not UTF-8 text) at '{}': this is a {kind} file. `read` only handles \
