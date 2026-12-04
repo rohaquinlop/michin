@@ -105,8 +105,29 @@ mod deepseek_models {
 }
 
 mod xiaomi_models {
-    use michin_ai::{Provider, ThinkingLevel};
-    use michin_models::xiaomi;
+    use michin_ai::{ModelCatalog, Provider, ThinkingLevel};
+    use michin_models::{BuiltInCatalog, xiaomi};
+
+    #[test]
+    fn test_catalog_finds_v2_6_pro() {
+        let catalog = BuiltInCatalog::new();
+        assert!(
+            catalog
+                .find(Provider::XiaomiMiMo, "mimo-v2.6-pro")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn test_fallback_has_no_deprecated_models() {
+        for m in xiaomi::models() {
+            assert!(
+                !m.id.starts_with("mimo-v2.5") && !m.id.starts_with("mimo-v2-"),
+                "{}: deprecated MiMo model in fallback",
+                m.id
+            );
+        }
+    }
 
     #[test]
     fn test_all_models_valid() {
