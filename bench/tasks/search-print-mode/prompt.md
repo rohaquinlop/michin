@@ -1,0 +1,1 @@
+The shell function `slugify` is defined somewhere under `src/`. It must lowercase its input and replace spaces with dashes, so `slugify "Hello Big World"` prints `hello-big-world`. It does not lowercase. Find it and fix it.
