@@ -127,12 +127,14 @@ async fn prompt(
     for tool in builtin_tools(tool_ctx, None) {
         agent.add_tool(tool).await;
     }
+    let tools = agent.state().await.tools.clone();
     let system_blocks = build_system_prompt(
         working_dir,
         &SystemPromptConfig {
             model_id,
             thinking_level: Some(thinking),
             max_context_window: Some(250_000),
+            tools: &tools,
         },
     )
     .await;

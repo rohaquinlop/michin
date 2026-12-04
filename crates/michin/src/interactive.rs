@@ -568,12 +568,19 @@ async fn create_agent(ctx: &AgentCreateCtx<'_>) -> anyhow::Result<Agent> {
         agent.add_tool(tool).await;
     }
 
+    // Load custom tools from ~/.michin/tools/*.rhai and ./.michin/tools/*.rhai.
+    for tool in crate::scripts::load_custom_tools(ctx.working_dir).await {
+        agent.add_tool(tool).await;
+    }
+
+    let tools = agent.state().await.tools.clone();
     let (system_blocks, resource_blocks) = build_system_prompt_with_skills(
         ctx.working_dir,
         &SystemPromptConfig {
             model_id: ctx.model_id,
             thinking_level: Some(ctx.thinking),
             max_context_window: settings.max_context_window,
+            tools: &tools,
         },
     )
     .await;
@@ -606,11 +613,6 @@ async fn create_agent(ctx: &AgentCreateCtx<'_>) -> anyhow::Result<Agent> {
         crate::scripts::load_script_hooks(ctx.working_dir, Arc::clone(ctx.status_notify)).await
     {
         agent.set_hooks(hooks);
-    }
-
-    // Load custom tools from ~/.michin/tools/*.rhai and ./.michin/tools/*.rhai.
-    for tool in crate::scripts::load_custom_tools(ctx.working_dir).await {
-        agent.add_tool(tool).await;
     }
 
     // Apply thinking level from settings.
@@ -1352,12 +1354,14 @@ async fn handle_tui_action(
                         .await;
                 }
                 let max_ctx = agent.config().max_context_window;
+                let tools = agent.state().await.tools.clone();
                 let (blocks, resource_blocks) = build_system_prompt_with_skills(
                     working_dir,
                     &SystemPromptConfig {
                         model_id: &model_id,
                         thinking_level: Some(&current_thinking),
                         max_context_window: max_ctx,
+                        tools: &tools,
                     },
                 )
                 .await;
@@ -1540,12 +1544,14 @@ async fn handle_tui_action(
                     let current_thinking = thinking_level_to_string(state.thinking_level);
                     drop(state);
                     let max_ctx = agent.config().max_context_window;
+                    let tools = agent.state().await.tools.clone();
                     let (blocks, resource_blocks) = build_system_prompt_with_skills(
                         working_dir,
                         &SystemPromptConfig {
                             model_id: &mid,
                             thinking_level: Some(&current_thinking),
                             max_context_window: max_ctx,
+                            tools: &tools,
                         },
                     )
                     .await;
@@ -1608,12 +1614,14 @@ async fn handle_tui_action(
             let current_thinking = thinking_level_to_string(state.thinking_level);
             drop(state);
             let max_ctx = agent.config().max_context_window;
+            let tools = agent.state().await.tools.clone();
             let (blocks, resource_blocks) = build_system_prompt_with_skills(
                 working_dir,
                 &SystemPromptConfig {
                     model_id: &current_model_id,
                     thinking_level: Some(&current_thinking),
                     max_context_window: max_ctx,
+                    tools: &tools,
                 },
             )
             .await;
@@ -1939,12 +1947,14 @@ async fn handle_tui_action(
                                     .await;
                             }
                             let max_ctx = agent.config().max_context_window;
+                            let tools = agent.state().await.tools.clone();
                             let (blocks, resource_blocks) = build_system_prompt_with_skills(
                                 working_dir,
                                 &SystemPromptConfig {
                                     model_id: &sess.model,
                                     thinking_level: Some(current_thinking),
                                     max_context_window: max_ctx,
+                                    tools: &tools,
                                 },
                             )
                             .await;
@@ -2011,12 +2021,14 @@ async fn handle_tui_action(
                                     .await;
                             }
                             let max_ctx = agent.config().max_context_window;
+                            let tools = agent.state().await.tools.clone();
                             let (blocks, resource_blocks) = build_system_prompt_with_skills(
                                 working_dir,
                                 &SystemPromptConfig {
                                     model_id: &sess.model,
                                     thinking_level: Some(current_thinking),
                                     max_context_window: max_ctx,
+                                    tools: &tools,
                                 },
                             )
                             .await;
@@ -2051,12 +2063,14 @@ async fn handle_tui_action(
             let provider_str = provider_to_string(state.model.provider);
             drop(state);
             let max_ctx = agent.config().max_context_window;
+            let tools = agent.state().await.tools.clone();
             let (blocks, resource_blocks) = build_system_prompt_with_skills(
                 working_dir,
                 &SystemPromptConfig {
                     model_id: &model_id,
                     thinking_level: Some(&thinking),
                     max_context_window: max_ctx,
+                    tools: &tools,
                 },
             )
             .await;

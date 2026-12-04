@@ -9,9 +9,10 @@
 //! system prompt before each LLM call.
 
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use michin_agent_core::types::AgentTool;
 use michin_ai::ContentBlock;
 
 /// Compute the date string once, frozen at process start.
@@ -28,7 +29,6 @@ static SESSION_DATE: LazyLock<String> = LazyLock::new(|| {
 
 use crate::scripts;
 use crate::skills;
-use crate::tools::{ToolContext, builtin_tools};
 
 /// Configuration for building the system prompt.
 ///
@@ -38,6 +38,7 @@ pub struct SystemPromptConfig<'a> {
     pub model_id: &'a str,
     pub thinking_level: Option<&'a str>,
     pub max_context_window: Option<u32>,
+    pub tools: &'a [Arc<dyn AgentTool>],
 }
 
 /// Build the core system prompt: project context + tools + runtime context.
@@ -53,7 +54,7 @@ pub async fn build_system_prompt(
         parts.push(ctx);
     }
 
-    let tools_prompt = build_tools_prompt(working_dir);
+    let tools_prompt = build_tools_prompt(config.tools);
     if !tools_prompt.is_empty() {
         parts.push(tools_prompt);
     }
@@ -273,77 +274,55 @@ pub async fn find_context_file(start: &Path, filename: &str) -> Option<PathBuf> 
 
 // ── Tools prompt ───────────────────────────────────────────────────
 
-pub fn build_tools_prompt(working_dir: &Path) -> String {
-    let ctx = ToolContext::new(working_dir.to_path_buf());
-    let tools = builtin_tools(ctx, None);
+/// Lists tools by name and purpose only: full descriptions and JSON schemas
+/// already reach the model through native function-calling.
+pub fn build_tools_prompt(tools: &[Arc<dyn AgentTool>]) -> String {
     if tools.is_empty() {
         return String::new();
     }
+    let has = |name: &str| tools.iter().any(|t| t.name() == name);
+    let indexed_search = has("find") && has("grep");
 
-    let mut p = String::from(
-        "# Available Tools
-
-",
-    );
+    let mut p = String::from("# Available Tools\n\n");
     p.push_str(
         "You have access to these tools via native function-calling. Invoke tools directly, not by writing XML or pseudo-calls in text.\n\n",
     );
 
-    // Tool selection guide — positive framing, before tool details.
     p.push_str("## Tool Selection\n\n");
     p.push_str(
         "- **File operations:** `read` (view), `write` (create/overwrite), `edit` (targeted replacement).\n",
     );
-    p.push_str(
-        "- **Code search:** `find` (by filename/path), `grep` (by content). Both use an in-process\n  indexed search that is faster than shell tools and respects .gitignore. Always prefer\n  these over bash equivalents.\n",
-    );
-    p.push_str(
-        "- **Shell:** `bash` for commands that have no dedicated tool: running tests, building,\n  git operations, package managers, project setup. Do NOT use bash to search files —\n  `find` and `grep` cover that domain.\n\n",
-    );
-
-    // Present tools grouped by category, not alphabetically.
-    p.push_str("## File Operations\n\n");
-    for tool in &tools {
-        if is_file_tool(tool.name()) {
-            push_tool_section(&mut p, tool);
-        }
+    if indexed_search {
+        p.push_str(
+            "- **Code search:** `find` (by filename/path), `grep` (by content). Both use an in-process\n  indexed search that is faster than shell tools and respects .gitignore. Always prefer\n  these over bash equivalents.\n",
+        );
+        p.push_str(
+            "- **Shell:** `bash` for commands that have no dedicated tool: running tests, building,\n  git operations, package managers, project setup. Do NOT use bash to search files —\n  `find` and `grep` cover that domain.\n\n",
+        );
+    } else {
+        p.push_str(
+            "- **Shell:** `bash` for everything else: searching files (e.g. `rg`, `grep`, `find`),\n  running tests, building, git operations, package managers, project setup.\n\n",
+        );
     }
 
-    p.push_str("## Code Search\n\n");
-    for tool in &tools {
-        if is_search_tool(tool.name()) {
-            push_tool_section(&mut p, tool);
-        }
-    }
-
-    p.push_str("## Shell\n\n");
-    for tool in &tools {
-        if tool.name() == "bash" {
-            push_tool_section(&mut p, tool);
-        }
+    p.push_str("## Tools\n\n");
+    for tool in tools {
+        p.push_str(&format!(
+            "- `{}`: {}\n",
+            tool.name(),
+            first_sentence(tool.description())
+        ));
     }
 
     p
 }
 
-fn is_file_tool(name: &str) -> bool {
-    matches!(name, "read" | "write" | "edit")
-}
-
-fn is_search_tool(name: &str) -> bool {
-    matches!(name, "find" | "grep")
-}
-
-fn push_tool_section(
-    p: &mut String,
-    tool: &std::sync::Arc<dyn michin_agent_core::types::AgentTool>,
-) {
-    p.push_str(&format!("### {}\n", tool.name()));
-    p.push_str(&format!("{}\n", tool.description()));
-    p.push_str(&format!(
-        "Parameters: {}\n\n",
-        serde_json::to_string_pretty(&tool.parameters()).unwrap_or_default()
-    ));
+fn first_sentence(text: &str) -> &str {
+    let line = text.trim_start().lines().next().unwrap_or_default();
+    match line.find(". ") {
+        Some(i) => &line[..=i],
+        None => line.trim_end(),
+    }
 }
 
 // ── Runtime context ────────────────────────────────────────────────
