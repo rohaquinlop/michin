@@ -90,8 +90,8 @@ fn model_modalities(id: &str) -> Vec<Modality> {
 }
 
 fn model_from_entry(entry: &MiMoModelEntry, base_url: &str) -> Option<Model> {
-    // Skip TTS models — michin only supports text generation.
-    if entry.id.contains("tts") {
+    // Skip speech models (TTS, ASR) — michin only supports text generation.
+    if entry.id.contains("tts") || entry.id.contains("asr") {
         return None;
     }
 
@@ -116,7 +116,7 @@ fn model_from_entry(entry: &MiMoModelEntry, base_url: &str) -> Option<Model> {
 
 /// Fetch the current list of MiMo models from the API.
 ///
-/// Returns only text generation models (TTS excluded).
+/// Returns only text generation models (TTS and ASR excluded).
 /// When the network is unavailable, returns an empty vec
 /// and the caller falls back to static definitions.
 pub async fn fetch_models(api_key: Option<&str>) -> Vec<Model> {
@@ -150,90 +150,41 @@ pub async fn fetch_models(api_key: Option<&str>) -> Vec<Model> {
 /// Static fallback models (used when network is unavailable).
 pub fn models() -> Vec<Model> {
     vec![
-        mimo_v2_5_pro(),
-        mimo_v2_pro(),
-        mimo_v2_5(),
-        mimo_v2_omni(),
-        mimo_v2_flash(),
+        fallback_model("mimo-v2.6-pro", "MiMo V2.6 Pro"),
+        fallback_model("mimo-v2.6-pro-ultraspeed", "MiMo V2.6 Pro Ultraspeed"),
+        fallback_model("mimo-v2.6-flash", "MiMo V2.6 Flash"),
     ]
 }
 
-fn mimo_v2_5_pro() -> Model {
+fn fallback_model(id: &str, name: &str) -> Model {
+    let (context_window, max_tokens) = model_limits(id);
     Model {
-        id: "mimo-v2.5-pro".into(),
-        name: "MiMo V2.5 Pro".into(),
+        id: id.into(),
+        name: name.into(),
         api: Api::OpenAiCompletions,
         provider: Provider::XiaomiMiMo,
         base_url: mimo_endpoints::PAY_AS_YOU_GO_BASE_URL.into(),
         reasoning: true,
         thinking_level_map: reasoning_map(),
-        input: vec![Modality::Text],
-        context_window: 1_000_000,
-        max_tokens: 128_000,
+        input: model_modalities(id),
+        context_window,
+        max_tokens,
         compat: ModelCompat::for_xiaomi(),
     }
 }
 
-fn mimo_v2_pro() -> Model {
-    Model {
-        id: "mimo-v2-pro".into(),
-        name: "MiMo V2 Pro".into(),
-        api: Api::OpenAiCompletions,
-        provider: Provider::XiaomiMiMo,
-        base_url: mimo_endpoints::PAY_AS_YOU_GO_BASE_URL.into(),
-        reasoning: true,
-        thinking_level_map: reasoning_map(),
-        input: vec![Modality::Text],
-        context_window: 1_000_000,
-        max_tokens: 128_000,
-        compat: ModelCompat::for_xiaomi(),
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn mimo_v2_5() -> Model {
-    Model {
-        id: "mimo-v2.5".into(),
-        name: "MiMo V2.5".into(),
-        api: Api::OpenAiCompletions,
-        provider: Provider::XiaomiMiMo,
-        base_url: mimo_endpoints::PAY_AS_YOU_GO_BASE_URL.into(),
-        reasoning: true,
-        thinking_level_map: reasoning_map(),
-        input: vec![Modality::Text, Modality::Image],
-        context_window: 1_000_000,
-        max_tokens: 128_000,
-        compat: ModelCompat::for_xiaomi(),
-    }
-}
-
-fn mimo_v2_omni() -> Model {
-    Model {
-        id: "mimo-v2-omni".into(),
-        name: "MiMo V2 Omni".into(),
-        api: Api::OpenAiCompletions,
-        provider: Provider::XiaomiMiMo,
-        base_url: mimo_endpoints::PAY_AS_YOU_GO_BASE_URL.into(),
-        reasoning: true,
-        thinking_level_map: reasoning_map(),
-        input: vec![Modality::Text, Modality::Image],
-        context_window: 256_000,
-        max_tokens: 128_000,
-        compat: ModelCompat::for_xiaomi(),
-    }
-}
-
-fn mimo_v2_flash() -> Model {
-    Model {
-        id: "mimo-v2-flash".into(),
-        name: "MiMo V2 Flash".into(),
-        api: Api::OpenAiCompletions,
-        provider: Provider::XiaomiMiMo,
-        base_url: mimo_endpoints::PAY_AS_YOU_GO_BASE_URL.into(),
-        reasoning: true,
-        thinking_level_map: reasoning_map(),
-        input: vec![Modality::Text],
-        context_window: 256_000,
-        max_tokens: 64_000,
-        compat: ModelCompat::for_xiaomi(),
+    #[test]
+    fn model_from_entry_skips_speech_models() {
+        for id in ["mimo-v2.5-asr", "mimo-v2.5-tts"] {
+            let entry = MiMoModelEntry { id: id.into() };
+            assert!(
+                model_from_entry(&entry, "https://example.test").is_none(),
+                "{id}"
+            );
+        }
     }
 }
