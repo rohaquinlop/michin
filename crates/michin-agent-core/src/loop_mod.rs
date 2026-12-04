@@ -497,20 +497,13 @@ async fn run_single_turn(
                         message: "assistant produced no text and no tool calls after retries"
                             .to_string(),
                     });
-                    state.last_turn_end_reason = Some(TurnEndReason::NoopAfterRetry);
-                    let _ = event_tx.send(AgentEvent::TurnTerminated {
-                        reason: TurnEndReason::NoopAfterRetry,
-                        details: "no text and no tool calls after retries".to_string(),
-                        turn: turn_index,
-                        round: tool_round,
-                    });
-                    state.push_run_event(
-                        "turn_terminated",
-                        [
-                            ("turn".to_string(), turn_index.to_string()),
-                            ("round".to_string(), tool_round.to_string()),
-                            ("reason".to_string(), "NoopAfterRetry".to_string()),
-                        ],
+                    terminate_turn(
+                        state,
+                        event_tx,
+                        TurnEndReason::NoopAfterRetry,
+                        "no text and no tool calls after retries".to_string(),
+                        turn_index,
+                        tool_round,
                     );
                     return Ok(());
                 }
@@ -545,20 +538,13 @@ async fn run_single_turn(
 
                 // No tool calls — turn is complete.
                 if !has_tool_calls {
-                    state.last_turn_end_reason = Some(TurnEndReason::Completed);
-                    let _ = event_tx.send(AgentEvent::TurnTerminated {
-                        reason: TurnEndReason::Completed,
-                        details: "completed".to_string(),
-                        turn: turn_index,
-                        round: tool_round,
-                    });
-                    state.push_run_event(
-                        "turn_terminated",
-                        [
-                            ("turn".to_string(), turn_index.to_string()),
-                            ("round".to_string(), tool_round.to_string()),
-                            ("reason".to_string(), "Completed".to_string()),
-                        ],
+                    terminate_turn(
+                        state,
+                        event_tx,
+                        TurnEndReason::Completed,
+                        "completed".to_string(),
+                        turn_index,
+                        tool_round,
                     );
                     return Ok(());
                 }
@@ -728,45 +714,55 @@ async fn run_single_turn(
                     tracing::debug!("aborted for steering, continuing turn");
                     continue;
                 }
-                state.last_turn_end_reason = Some(TurnEndReason::AbortedByUser);
-                let _ = event_tx.send(AgentEvent::TurnTerminated {
-                    reason: TurnEndReason::AbortedByUser,
-                    details: "aborted by user".to_string(),
-                    turn: turn_index,
-                    round: tool_round,
-                });
-                state.push_run_event(
-                    "turn_terminated",
-                    [
-                        ("turn".to_string(), turn_index.to_string()),
-                        ("round".to_string(), tool_round.to_string()),
-                        ("reason".to_string(), "AbortedByUser".to_string()),
-                    ],
+                terminate_turn(
+                    state,
+                    event_tx,
+                    TurnEndReason::AbortedByUser,
+                    "aborted by user".to_string(),
+                    turn_index,
+                    tool_round,
                 );
                 return Err(AgentError::Aborted);
             }
             Err(e) => {
                 state.is_streaming = false;
-                state.last_turn_end_reason = Some(TurnEndReason::ProviderFailure);
-                let details = format_agent_error_chain(&e);
-                let _ = event_tx.send(AgentEvent::TurnTerminated {
-                    reason: TurnEndReason::ProviderFailure,
-                    details,
-                    turn: turn_index,
-                    round: tool_round,
-                });
-                state.push_run_event(
-                    "turn_terminated",
-                    [
-                        ("turn".to_string(), turn_index.to_string()),
-                        ("round".to_string(), tool_round.to_string()),
-                        ("reason".to_string(), "ProviderFailure".to_string()),
-                    ],
+                terminate_turn(
+                    state,
+                    event_tx,
+                    TurnEndReason::ProviderFailure,
+                    format_agent_error_chain(&e),
+                    turn_index,
+                    tool_round,
                 );
                 return Err(e);
             }
         }
     }
+}
+
+fn terminate_turn(
+    state: &mut AgentState,
+    event_tx: &broadcast::Sender<AgentEvent>,
+    reason: TurnEndReason,
+    details: String,
+    turn: u32,
+    round: u32,
+) {
+    state.last_turn_end_reason = Some(reason);
+    let _ = event_tx.send(AgentEvent::TurnTerminated {
+        reason,
+        details,
+        turn,
+        round,
+    });
+    state.push_run_event(
+        "turn_terminated",
+        [
+            ("turn".to_string(), turn.to_string()),
+            ("round".to_string(), round.to_string()),
+            ("reason".to_string(), format!("{reason:?}")),
+        ],
+    );
 }
 
 /// Consume an LLM stream, emitting AgentEvents and accumulating content.
