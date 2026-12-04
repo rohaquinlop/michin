@@ -99,6 +99,9 @@ pub struct AgentLoopConfig {
     /// Hard cap on context window tokens.
     /// `None` = model's full window. `Some(n)` = `min(model.ctx, n)`.
     pub max_context_window: Option<u32>,
+    /// Append a numbers-only `[harness]` usage line to the last tool result
+    /// of each round, so the model can see its own turn, context, and time.
+    pub status_meter: bool,
 }
 
 impl AgentLoopConfig {
@@ -126,6 +129,7 @@ impl Default for AgentLoopConfig {
             provider_circuit_breaker: CircuitBreakerConfig::default(),
             command_policy_strict: true,
             max_context_window: None,
+            status_meter: true,
         }
     }
 }

@@ -29,6 +29,7 @@ struct MockProvider {
     call_count: std::sync::atomic::AtomicU32,
     /// Optional: block until released (for testing concurrency).
     block_until_released: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    contexts: Arc<std::sync::Mutex<Vec<Context>>>,
 }
 
 impl MockProvider {
@@ -37,6 +38,7 @@ impl MockProvider {
             events: std::sync::Mutex::new(responses.into_iter().map(Ok).collect()),
             call_count: std::sync::atomic::AtomicU32::new(0),
             block_until_released: std::sync::Mutex::new(None),
+            contexts: Arc::default(),
         }
     }
 
@@ -45,7 +47,13 @@ impl MockProvider {
             events: std::sync::Mutex::new(responses),
             call_count: std::sync::atomic::AtomicU32::new(0),
             block_until_released: std::sync::Mutex::new(None),
+            contexts: Arc::default(),
         }
+    }
+
+    /// Every context passed to stream(), in call order.
+    fn recorded_contexts(&self) -> Arc<std::sync::Mutex<Vec<Context>>> {
+        Arc::clone(&self.contexts)
     }
 
     /// Make the first stream() call block until the returned Sender is triggered.
@@ -63,9 +71,10 @@ impl LlmProvider for MockProvider {
     async fn stream<'a>(
         &'a self,
         _model: &Model,
-        _context: &Context,
+        context: &Context,
         _options: &StreamOptions,
     ) -> Result<EventStream<'a>, MichiNError> {
+        self.contexts.lock().unwrap().push(context.clone());
         // If blocking is set, wait until released.
         let rx = {
             let mut guard = self.block_until_released.lock().unwrap();
@@ -1923,4 +1932,119 @@ async fn test_stream_breaks_open_circuit_breaker() {
         saw_circuit_open,
         "repeated mid-stream breaks should open the circuit breaker"
     );
+}
+
+// ── Status meter ──────────────────────────────────────────────
+
+fn tool_call_with_usage(id: &str) -> Vec<AssistantMessageEvent> {
+    vec![
+        AssistantMessageEvent::ToolCallStart {
+            id: id.into(),
+            name: "mock".into(),
+        },
+        AssistantMessageEvent::tool_call_delta(id, format!(r#"{{"input":"{id}"}}"#)),
+        AssistantMessageEvent::ToolCallEnd { id: id.into() },
+        AssistantMessageEvent::Done {
+            stop_reason: StopReason::ToolUse,
+            usage: Some(michin_ai::Usage {
+                input_tokens: 1000,
+                output_tokens: 50,
+                cache_read_tokens: 400,
+                cache_write_tokens: 0,
+            }),
+        },
+    ]
+}
+
+async fn run_two_tool_rounds(status_meter: bool) -> (Vec<Message>, Vec<Context>) {
+    let model = test_model();
+    let mock = MockProvider::new(vec![
+        tool_call_with_usage("call_1"),
+        tool_call_with_usage("call_2"),
+        vec![
+            AssistantMessageEvent::text_delta("done"),
+            AssistantMessageEvent::Done {
+                stop_reason: StopReason::Stop,
+                usage: None,
+            },
+        ],
+    ]);
+    let contexts = mock.recorded_contexts();
+    let mut agent = Agent::new(model.clone(), make_registry(mock), vec![model]);
+    agent.set_config(AgentLoopConfig {
+        status_meter,
+        ..Default::default()
+    });
+    agent
+        .add_tool(Arc::new(MockTool::new("mock", ToolExecutionMode::Parallel)))
+        .await;
+    agent
+        .prompt(vec![ContentBlock::text("Do two things")])
+        .await
+        .unwrap();
+    let messages = agent.state().await.messages.clone();
+    let contexts = contexts.lock().unwrap().clone();
+    (messages, contexts)
+}
+
+fn tool_result_texts(messages: &[Message]) -> Vec<Vec<String>> {
+    messages
+        .iter()
+        .filter_map(|m| match m {
+            Message::ToolResult { content, .. } => Some(
+                content
+                    .iter()
+                    .filter_map(|b| match b {
+                        ContentBlock::Text { text } => Some(text.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn assert_status_meter(status_meter: bool) {
+    let expected = [
+        "[harness] turn 1 | context 1000/128000 tokens | total in 1000 (cached 400) out 50 | ",
+        "[harness] turn 2 | context 1000/128000 tokens | total in 2000 (cached 800) out 100 | ",
+    ];
+    let (messages, _) = run_two_tool_rounds(status_meter).await;
+    let results = tool_result_texts(&messages);
+    assert_eq!(results.len(), 2);
+    for (blocks, prefix) in results.iter().zip(expected) {
+        let has_meter = blocks
+            .last()
+            .is_some_and(|t| t.starts_with(prefix) && t.ends_with(" min elapsed"));
+        assert_eq!(has_meter, status_meter, "{blocks:?}");
+        let meter_blocks = blocks.iter().filter(|t| t.starts_with("[harness]")).count();
+        assert_eq!(meter_blocks, usize::from(status_meter));
+    }
+}
+
+#[tokio::test]
+async fn test_status_meter_on_appends_numbers_only_line_to_last_tool_result() {
+    assert_status_meter(true).await;
+}
+
+#[tokio::test]
+async fn test_status_meter_off_adds_no_line() {
+    assert_status_meter(false).await;
+}
+
+#[tokio::test]
+async fn test_status_meter_keeps_earlier_messages_byte_identical() {
+    let (_, contexts) = run_two_tool_rounds(true).await;
+    assert_eq!(contexts.len(), 3);
+    for pair in contexts.windows(2) {
+        let (before, after) = (&pair[0].messages, &pair[1].messages);
+        assert!(after.len() > before.len());
+        for (a, b) in before.iter().zip(after) {
+            assert_eq!(
+                serde_json::to_string(a).unwrap(),
+                serde_json::to_string(b).unwrap()
+            );
+        }
+    }
 }

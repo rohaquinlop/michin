@@ -164,6 +164,9 @@ pub struct AgentSettings {
     /// Block destructive commands (rm -rf, force push, etc.).
     #[serde(default = "default_true")]
     pub command_policy_strict: bool,
+    /// Append a numbers-only `[harness]` usage line to each round's last tool result.
+    #[serde(default = "default_true")]
+    pub status_meter: bool,
 }
 
 impl Default for AgentSettings {
@@ -175,6 +178,7 @@ impl Default for AgentSettings {
             provider_failure_threshold: default_provider_failure_threshold(),
             provider_open_cooldown_ms: default_provider_open_cooldown_ms(),
             command_policy_strict: true,
+            status_meter: true,
         }
     }
 }
@@ -589,6 +593,7 @@ pub fn to_agent_config(tc: &MichiNConfig) -> michin_agent_core::AgentLoopConfig 
             open_cooldown_ms: tc.agent.provider_open_cooldown_ms,
         },
         command_policy_strict: tc.agent.command_policy_strict,
+        status_meter: tc.agent.status_meter,
         ..Default::default()
     }
 }

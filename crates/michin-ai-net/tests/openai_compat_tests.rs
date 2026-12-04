@@ -1056,3 +1056,24 @@ fn mimo_empty_message_still_emitted() {
     assert_eq!(c["reasoning_content"], json!(""));
     assert_eq!(c["content"], json!(""));
 }
+
+#[test]
+fn test_tool_result_keeps_trailing_status_meter_block() {
+    let msg = Message::ToolResult {
+        tool_call_id: "call_1".into(),
+        tool_name: "bash".into(),
+        content: vec![
+            ContentBlock::text("output"),
+            ContentBlock::text("[harness] turn 1 | context 10/100 tokens"),
+        ],
+        details: None,
+        is_error: false,
+        timestamp: 0,
+    };
+
+    let converted = convert_message(&openai_model(), &msg).expect("tool result converts");
+    assert_eq!(
+        converted["content"],
+        "output\n[harness] turn 1 | context 10/100 tokens"
+    );
+}
