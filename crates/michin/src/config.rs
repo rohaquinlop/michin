@@ -262,7 +262,7 @@ fn default_bash_exec_timeout_ms() -> u64 {
     300_000
 }
 fn default_bash_exec_timeout_max_ms() -> u64 {
-    900_000
+    3_600_000
 }
 fn default_bash_idle_timeout_ms() -> u64 {
     180_000

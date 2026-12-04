@@ -44,7 +44,7 @@ impl Default for BashTimeouts {
     fn default() -> Self {
         Self {
             default_ms: Some(300_000),
-            max_ms: 900_000,
+            max_ms: 3_600_000,
             idle_ms: Some(180_000),
         }
     }

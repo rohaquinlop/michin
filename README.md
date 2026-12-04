@@ -366,7 +366,7 @@ status_meter = true
 
 [bash]
 exec_timeout_ms = 300000
-exec_timeout_max_ms = 900000
+exec_timeout_max_ms = 3600000
 idle_timeout_ms = 180000
 ```
 
@@ -399,7 +399,7 @@ Bash timeout policy (`[bash]` section; killed process groups get SIGTERM → 2s 
 
 - `[bash].idle_timeout_ms` (u64, default: `180000` = 3 min): the primary hang detector — kill a command after this long with **no output** (stdin wait, dead network call, foreground server). A command that keeps printing is never idle-killed. `0` disables.
 - `[bash].exec_timeout_ms` (u64, default: `300000` = 5 min): default wall-clock cap when the model does not pass an explicit `timeout_ms`. `0` disables.
-- `[bash].exec_timeout_max_ms` (u64, default: `900000` = 15 min): upper bound for a model-requested per-call `timeout_ms`.
+- `[bash].exec_timeout_max_ms` (u64, default: `3600000` = 60 min): upper bound for a model-requested per-call `timeout_ms`.
 
 The bash tool exposes a `timeout_ms` parameter so the model can raise the limit for long builds/test suites (clamped to `exec_timeout_max_ms`); an explicit `timeout_ms` replaces both the default cap and the idle kill for that command, since a declared budget covers long silent phases like link steps. The effective limits are rendered into the tool description at session start.
 
