@@ -804,18 +804,15 @@ async fn bash_background_child_does_not_stall_the_tool() {
 #[tokio::test]
 async fn bash_description_states_configured_limits() {
     let dir = TempDir::new().unwrap();
-    let tool = bash_with_timeouts(
-        &dir,
-        BashTimeouts {
-            default_ms: Some(300_000),
-            max_ms: 900_000,
-            idle_ms: Some(180_000),
-        },
-    );
+    let tool = bash_with_timeouts(&dir, BashTimeouts::default());
     let desc = tool.description();
     assert!(desc.contains("180s with NO output"), "got: {desc}");
     assert!(desc.contains("300s total"), "got: {desc}");
-    assert!(desc.contains("up to 900s"), "got: {desc}");
+    assert!(desc.contains("up to 3600s"), "got: {desc}");
+    assert!(
+        desc.contains("do not poll with repeated short calls"),
+        "got: {desc}"
+    );
 
     let none_tool = bash_with_timeouts(
         &dir,

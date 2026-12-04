@@ -139,7 +139,7 @@ fn test_bash_timeouts_defaults_and_zero_disables() {
     let cfg = MichiNConfig::default();
     let t = bash_timeouts(&cfg);
     assert_eq!(t.default_ms, Some(300_000));
-    assert_eq!(t.max_ms, 900_000);
+    assert_eq!(t.max_ms, 3_600_000);
     assert_eq!(t.idle_ms, Some(180_000));
 
     let mut cfg = MichiNConfig::default();
@@ -150,5 +150,5 @@ fn test_bash_timeouts_defaults_and_zero_disables() {
     assert_eq!(t.default_ms, None);
     assert_eq!(t.idle_ms, None);
     // Max must never collapse to zero — it falls back to the default bound.
-    assert_eq!(t.max_ms, 900_000);
+    assert_eq!(t.max_ms, 3_600_000);
 }

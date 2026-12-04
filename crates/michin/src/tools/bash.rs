@@ -122,26 +122,26 @@ impl BashTool {
 /// at construction — byte-stable per session for prefix caching.
 fn build_description(ctx: &ToolContext, indexed_search: bool) -> String {
     let t = &ctx.bash_timeouts;
+    let long_wait_text = format!(
+        "For a long build, test, or download, make one call with a large timeout_ms \
+         (up to {}s); do not poll with repeated short calls. ",
+        t.max_ms / 1000
+    );
     let timeout_text = match (t.default_ms, t.idle_ms) {
         (Some(d), Some(i)) => format!(
             "Commands are killed after {}s with NO output (presumed hung) or after {}s \
-             total. For long builds/tests, pass timeout_ms (up to {}s) — an explicit \
-             timeout_ms replaces both limits. ",
+             total. {long_wait_text}An explicit timeout_ms replaces both limits. ",
             i / 1000,
-            d / 1000,
-            t.max_ms / 1000
+            d / 1000
         ),
         (Some(d), None) => format!(
-            "Commands are killed after {}s total; pass timeout_ms (up to {}s) for long \
-             builds/tests. ",
-            d / 1000,
-            t.max_ms / 1000
+            "Commands are killed after {}s total. {long_wait_text}",
+            d / 1000
         ),
         (None, Some(i)) => format!(
-            "Commands are killed after {}s with NO output (presumed hung); pass \
-             timeout_ms (up to {}s) to replace that with a wall-clock cap. ",
-            i / 1000,
-            t.max_ms / 1000
+            "Commands are killed after {}s with NO output (presumed hung). \
+             {long_wait_text}An explicit timeout_ms replaces that with a wall-clock cap. ",
+            i / 1000
         ),
         (None, None) => "No execution timeout is enforced. ".to_string(),
     };
