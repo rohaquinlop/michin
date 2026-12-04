@@ -7,7 +7,10 @@ use michin_agent_core::types::{AgentTool, ToolExecutionMode, ToolResult, ToolUpd
 use michin_ai::ContentBlock;
 use tokio_util::sync::CancellationToken;
 
-use super::{ToolContext, TruncationLimits, format_path_io_error, resolve_path, truncate_output};
+use super::{
+    ToolContext, TruncationLimits, format_path_io_error, resolve_path, shorten_path,
+    truncate_output,
+};
 
 pub struct ReadTool {
     ctx: ToolContext,
@@ -122,7 +125,11 @@ impl AgentTool for ReadTool {
                 .await
                 .map_err(|e| AgentError::ToolExecution {
                     tool_name: "read".into(),
-                    message: format_path_io_error("read file", &file_path, &e),
+                    message: if e.kind() == std::io::ErrorKind::InvalidData {
+                        binary_file_message(&file_path, &ext)
+                    } else {
+                        format_path_io_error("read file", &file_path, &e)
+                    },
                 })?;
 
         let lines: Vec<&str> = content.lines().collect();
@@ -177,4 +184,31 @@ impl AgentTool for ReadTool {
 
         Ok(result)
     }
+}
+
+// Paper lesson: a weak model given a raw "invalid UTF-8" error retries `read`;
+// naming the shell extraction route lets it recover on its own.
+fn binary_file_message(path: &std::path::Path, ext: &str) -> String {
+    let kind = if ext.is_empty() {
+        "binary".to_string()
+    } else {
+        format!("binary .{ext}")
+    };
+    let hint = if ext == "pdf" {
+        format!(
+            "For a PDF, run `pdftotext '{}' out.txt` if `command -v pdftotext` finds it; \
+             otherwise use another installed converter.",
+            path.display()
+        )
+    } else {
+        "Check its type with `file`, then use an installed converter for that format, \
+         or `strings` for raw text."
+            .to_string()
+    };
+    format!(
+        "read failed (not UTF-8 text) at '{}': this is a {kind} file. `read` only handles \
+         UTF-8 text and jpg/png/gif/webp images. Use `bash` to extract its text to a file, \
+         then search that file with grep or `read` it with offset/limit. {hint}",
+        shorten_path(path)
+    )
 }
