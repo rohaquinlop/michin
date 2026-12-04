@@ -158,6 +158,21 @@ fn response_contract_contains_tool_discipline() {
 }
 
 #[test]
+fn response_contract_recovers_instead_of_halting() {
+    let contract = RESPONSE_CONTRACT
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(!contract.contains("stop and report the error to the user"));
+    assert!(contract.contains("try a different approach"));
+    assert!(contract.contains(
+        "Ask the user only for what only the user can give: credentials, a decision, or missing access."
+    ));
+    assert!(contract.contains("never invent a tool name"));
+    assert!(contract.contains("## Verify Before Reporting Done"));
+}
+
+#[test]
 fn response_contract_no_longer_has_skill_auto_loading_section() {
     assert!(
         !RESPONSE_CONTRACT.contains("## Skill Auto-Loading"),
