@@ -2005,28 +2005,32 @@ fn tool_result_texts(messages: &[Message]) -> Vec<Vec<String>> {
         .collect()
 }
 
-#[tokio::test]
-async fn test_status_meter_appends_numbers_only_line_to_last_tool_result() {
+async fn assert_status_meter(status_meter: bool) {
     let expected = [
         "[harness] turn 1 | context 1000/128000 tokens | total in 1000 (cached 400) out 50 | ",
         "[harness] turn 2 | context 1000/128000 tokens | total in 2000 (cached 800) out 100 | ",
     ];
-    for status_meter in [true, false] {
-        let (messages, _) = run_two_tool_rounds(status_meter).await;
-        let results = tool_result_texts(&messages);
-        assert_eq!(results.len(), 2);
-        for (blocks, prefix) in results.iter().zip(expected) {
-            let has_meter = blocks
-                .last()
-                .is_some_and(|t| t.starts_with(prefix) && t.ends_with(" min elapsed"));
-            assert_eq!(
-                has_meter, status_meter,
-                "status_meter={status_meter}: {blocks:?}"
-            );
-            let meter_blocks = blocks.iter().filter(|t| t.starts_with("[harness]")).count();
-            assert_eq!(meter_blocks, usize::from(status_meter));
-        }
+    let (messages, _) = run_two_tool_rounds(status_meter).await;
+    let results = tool_result_texts(&messages);
+    assert_eq!(results.len(), 2);
+    for (blocks, prefix) in results.iter().zip(expected) {
+        let has_meter = blocks
+            .last()
+            .is_some_and(|t| t.starts_with(prefix) && t.ends_with(" min elapsed"));
+        assert_eq!(has_meter, status_meter, "{blocks:?}");
+        let meter_blocks = blocks.iter().filter(|t| t.starts_with("[harness]")).count();
+        assert_eq!(meter_blocks, usize::from(status_meter));
     }
+}
+
+#[tokio::test]
+async fn test_status_meter_on_appends_numbers_only_line_to_last_tool_result() {
+    assert_status_meter(true).await;
+}
+
+#[tokio::test]
+async fn test_status_meter_off_adds_no_line() {
+    assert_status_meter(false).await;
 }
 
 #[tokio::test]
