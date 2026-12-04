@@ -16,7 +16,7 @@ MICHIN=target/release/michin bench/run.sh --model mimo-v2.6-pro --rounds 3 --lab
 
 - Runs every task in `bench/tasks/` `--rounds` times. Use `--task <name>` (repeatable) to run a subset.
 - Each run: `setup.sh <tmpdir>` builds a fixture, then `michin -m <model> -C <tmpdir> prompt "$(cat prompt.md)"`, then `check.sh` runs in `<tmpdir>` (exit 0 = pass).
-- Appends one JSON line per run to `bench/results/<label>.jsonl` (gitignored):
+- Writes one JSON line per run to `bench/results/<label>.jsonl` (gitignored). It refuses to run if that file exists, so runs never mix:
 
 | Field | Meaning |
 |---|---|
@@ -27,9 +27,9 @@ MICHIN=target/release/michin bench/run.sh --model mimo-v2.6-pro --rounds 3 --lab
 | `turns` | Assistant messages in the session |
 | `tool_calls` | Tool calls in those messages |
 | `input_tokens`, `cached_tokens`, `output_tokens` | Sums of `usage.input_tokens`, `usage.cache_read_tokens`, `usage.output_tokens` as the provider reported them |
-| `session`, `log` | Session JSONL path and MichiN output log |
+| `session`, `log` | Session JSONL path (`null` if none) and MichiN output log. Logs stay in `$TMPDIR` after the run. |
 
-The metrics come from the session JSONL that MichiN writes to `~/.michin/sessions/` (override with `MICHIN_SESSIONS_DIR`). MichiN saves the session only when the agent finishes without an error; otherwise the metric fields are `null`. The bench sets no time limit per run.
+The metrics come from the session JSONL that MichiN writes to `~/.michin/sessions/`. MichiN saves the session only when the agent finishes without an error; otherwise the metric fields are `null`, and `compare.sh` leaves those runs out of the token, turn, and tool-call means (they still count in `pass`). The bench sets no time limit per run.
 
 ## Compare
 

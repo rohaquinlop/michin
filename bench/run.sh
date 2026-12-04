@@ -4,7 +4,7 @@ set -euo pipefail
 
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 MICHIN="${MICHIN:-michin}"
-SESSIONS_DIR="${MICHIN_SESSIONS_DIR:-$HOME/.michin/sessions}"
+SESSIONS_DIR="$HOME/.michin/sessions"
 
 usage() {
     cat <<'EOF'
@@ -15,7 +15,6 @@ Usage:
 
 Env:
   MICHIN               michin binary (default: michin on PATH)
-  MICHIN_SESSIONS_DIR  session dir michin writes to (default: ~/.michin/sessions)
 EOF
 }
 
@@ -31,7 +30,6 @@ task_names() {
     done
 }
 
-# Prints the session JSONL path michin created for working dir $1, if any.
 find_session() {
     local work="$1" index="$SESSIONS_DIR/index.json"
     [[ -f "$index" ]] || return 0
@@ -40,7 +38,6 @@ find_session() {
         "$index"
 }
 
-# Prints {turns, tool_calls, input_tokens, cached_tokens, output_tokens} for session $1.
 session_metrics() {
     local file="$1"
     if [[ -z "$file" || ! -f "$file" ]]; then
@@ -56,7 +53,6 @@ session_metrics() {
     }' "$file"
 }
 
-# Runs task $1 once; appends one JSON line to $out.
 run_one() {
     local task="$1" round="$2" model="$3" label="$4" out="$5"
     local tdir="$BENCH_DIR/tasks/$task" work log start end code pass session metrics
@@ -83,7 +79,7 @@ run_one() {
         --argjson m "$metrics" \
         '{label: $label, model: $model, task: $task, round: $round, pass: $pass,
           exit_code: $exit_code, wall_seconds: $wall_seconds} + $m
-         + {session: $session, log: $log}' >>"$out"
+         + {session: (if $session == "" then null else $session end), log: $log}' >>"$out"
     echo "$task round $round: pass=$pass exit=$code wall=$((end - start))s"
     rm -rf "$work"
 }
@@ -103,12 +99,15 @@ run_bench() {
     [[ "$rounds" =~ ^[1-9][0-9]*$ ]] || die "--rounds must be a positive integer"
     [[ "$label" =~ ^[A-Za-z0-9._-]+$ ]] || die "--label may use only letters, digits, '.', '_' and '-'"
     [[ ${#tasks[@]} -gt 0 ]] || read -r -a tasks <<<"$(task_names | tr '\n' ' ')"
+    for task in "${tasks[@]}"; do
+        [[ -d "$BENCH_DIR/tasks/$task" ]] || die "no such task: $task"
+    done
 
     mkdir -p "$BENCH_DIR/results"
     out="$BENCH_DIR/results/$label.jsonl"
+    [[ ! -e "$out" ]] || die "$out exists; use a new --label"
     for round in $(seq 1 "$rounds"); do
         for task in "${tasks[@]}"; do
-            [[ -d "$BENCH_DIR/tasks/$task" ]] || die "no such task: $task"
             run_one "$task" "$round" "$model" "$label" "$out"
         done
     done
@@ -136,7 +135,7 @@ self_test() {
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/michin-bench-selftest.XXXXXX")"
     trap 'rm -rf "$tmp"' RETURN
 
-    mkdir -p "$tmp/bench/tasks/stub" "$tmp/sessions"
+    mkdir -p "$tmp/bench/tasks/stub" "$tmp/home/.michin/sessions"
     cp "$BENCH_DIR/run.sh" "$tmp/bench/"
     echo 'touch "$1/seed"' >"$tmp/bench/tasks/stub/setup.sh"
     echo 'Create done.txt.' >"$tmp/bench/tasks/stub/prompt.md"
@@ -152,13 +151,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 touch "$work/done.txt"
-cp "$FIXTURE_SESSION" "$MICHIN_SESSIONS_DIR/s1.jsonl"
-jq -n --arg p "$work" --arg f "$MICHIN_SESSIONS_DIR/s1.jsonl" \
-    '{sessions: [{id: "s1", path: $f, project: $p, created_at: 1}]}' >"$MICHIN_SESSIONS_DIR/index.json"
+cp "$FIXTURE_SESSION" "$HOME/.michin/sessions/s1.jsonl"
+jq -n --arg p "$work" --arg f "$HOME/.michin/sessions/s1.jsonl" \
+    '{sessions: [{id: "s1", path: $f, project: $p, created_at: 1}]}' >"$HOME/.michin/sessions/index.json"
 EOF
     chmod +x "$tmp/michin"
 
-    MICHIN="$tmp/michin" MICHIN_SESSIONS_DIR="$tmp/sessions" \
+    MICHIN="$tmp/michin" HOME="$tmp/home" \
         FIXTURE_SESSION="$BENCH_DIR/fixtures/session.jsonl" \
         bash "$tmp/bench/run.sh" --model stub-model --rounds 1 --label selftest >/dev/null
 
