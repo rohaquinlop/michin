@@ -497,7 +497,22 @@ async fn run_single_turn(
                         message: "assistant produced no text and no tool calls after retries"
                             .to_string(),
                     });
-                    break;
+                    state.last_turn_end_reason = Some(TurnEndReason::NoopAfterRetry);
+                    let _ = event_tx.send(AgentEvent::TurnTerminated {
+                        reason: TurnEndReason::NoopAfterRetry,
+                        details: "no text and no tool calls after retries".to_string(),
+                        turn: turn_index,
+                        round: tool_round,
+                    });
+                    state.push_run_event(
+                        "turn_terminated",
+                        [
+                            ("turn".to_string(), turn_index.to_string()),
+                            ("round".to_string(), tool_round.to_string()),
+                            ("reason".to_string(), "NoopAfterRetry".to_string()),
+                        ],
+                    );
+                    return Ok(());
                 }
                 empty_assistant_retries = 0;
 
@@ -752,24 +767,6 @@ async fn run_single_turn(
             }
         }
     }
-
-    state.last_turn_end_reason = Some(TurnEndReason::Completed);
-    let _ = event_tx.send(AgentEvent::TurnTerminated {
-        reason: TurnEndReason::Completed,
-        details: "completed".to_string(),
-        turn: turn_index,
-        round: tool_round,
-    });
-    state.push_run_event(
-        "turn_terminated",
-        [
-            ("turn".to_string(), turn_index.to_string()),
-            ("round".to_string(), tool_round.to_string()),
-            ("reason".to_string(), "Completed".to_string()),
-        ],
-    );
-
-    Ok(())
 }
 
 /// Consume an LLM stream, emitting AgentEvents and accumulating content.

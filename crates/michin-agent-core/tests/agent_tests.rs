@@ -412,6 +412,42 @@ async fn test_agent_retries_empty_assistant_turn() {
 }
 
 #[tokio::test]
+async fn test_agent_ends_turn_as_noop_after_empty_retries() {
+    let model = test_model();
+    let empty = || {
+        vec![AssistantMessageEvent::Done {
+            stop_reason: StopReason::Stop,
+            usage: None,
+        }]
+    };
+    let mock = MockProvider::new(vec![empty(), empty(), empty()]);
+    let registry = make_registry(mock);
+    let catalog = Arc::new(TestModelCatalog {
+        models: vec![model.clone()],
+    });
+
+    let agent = Agent::new(
+        model,
+        registry,
+        catalog.list().into_iter().cloned().collect(),
+    );
+    agent
+        .prompt(vec![ContentBlock::text("Explain changes")])
+        .await
+        .unwrap();
+
+    let state = agent.state().await;
+    assert_eq!(
+        state.last_turn_end_reason,
+        Some(TurnEndReason::NoopAfterRetry)
+    );
+    assert_eq!(
+        state.last_run_report.as_ref().and_then(|r| r.outcome),
+        Some(TurnEndReason::NoopAfterRetry)
+    );
+}
+
+#[tokio::test]
 async fn test_policy_rejected_tool_call_gets_error_result_and_turn_continues() {
     let model = test_model();
 
