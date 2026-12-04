@@ -48,6 +48,48 @@ pub struct AgentState {
     /// Content blocks appended to the system context at request time.
     /// EXCLUDED from cache-shape hash.
     pub volatile_overlays: Vec<ContentBlock>,
+    pub(crate) run_meter: RunMeter,
+}
+
+/// Usage totals for the current prompt run, reset when a run starts.
+#[derive(Debug, Clone)]
+pub(crate) struct RunMeter {
+    started_at: Instant,
+    llm_calls: u32,
+    input_tokens: u64,
+    cache_read_tokens: u64,
+    output_tokens: u64,
+}
+
+impl Default for RunMeter {
+    fn default() -> Self {
+        Self {
+            started_at: Instant::now(),
+            llm_calls: 0,
+            input_tokens: 0,
+            cache_read_tokens: 0,
+            output_tokens: 0,
+        }
+    }
+}
+
+impl RunMeter {
+    pub(crate) fn record(&mut self, usage: Option<&michin_ai::Usage>) {
+        self.llm_calls += 1;
+        if let Some(u) = usage {
+            self.input_tokens += u64::from(u.input_tokens);
+            self.cache_read_tokens += u64::from(u.cache_read_tokens);
+            self.output_tokens += u64::from(u.output_tokens);
+        }
+    }
+
+    pub(crate) fn render(&self, context_tokens: u32, context_window: u32) -> String {
+        let minutes = self.started_at.elapsed().as_secs_f64() / 60.0;
+        format!(
+            "[harness] turn {} | context {context_tokens}/{context_window} tokens | total in {} (cached {}) out {} | {minutes:.1} min elapsed",
+            self.llm_calls, self.input_tokens, self.cache_read_tokens, self.output_tokens,
+        )
+    }
 }
 
 /// Cumulative API cache metrics per provider.
@@ -133,6 +175,7 @@ impl AgentState {
             escalation_model: None,
             escalation_fired: false,
             volatile_overlays: Vec::new(),
+            run_meter: RunMeter::default(),
         }
     }
 

@@ -32,6 +32,7 @@ use crate::events::{AgentEvent, TurnDecisionReason};
 use crate::hooks::Hooks;
 use crate::state::AgentState;
 use crate::state::BreakerState;
+use crate::state::RunMeter;
 use crate::tools;
 use crate::types::{AgentLoopConfig, CompactionStrategy, RunReport, ToolCall, TurnEndReason};
 
@@ -78,6 +79,7 @@ pub async fn run_prompt_loop(
     let _ = event_tx.send(AgentEvent::AgentStart);
     let run_id = format!("run-{}", now_ms());
     state.current_run_id = Some(run_id.clone());
+    state.run_meter = RunMeter::default();
     state.current_run_report = Some(RunReport {
         run_id: run_id.clone(),
         started_at_ms: now_ms(),
@@ -403,6 +405,10 @@ async fn run_single_turn(
                 let is_error_response =
                     matches!(stop_reason, Some(StopReason::Error | StopReason::Aborted));
 
+                if !is_error_response && let Message::Assistant { usage, .. } = &assistant_msg {
+                    state.run_meter.record(usage.as_ref());
+                }
+
                 // Model self-escalation: flash → pro within a turn.
                 // DeepSeek-only — other providers can't cache-switch within a turn.
                 if !is_error_response && state.model.provider == ProviderKind::DeepSeek {
@@ -691,6 +697,10 @@ async fn run_single_turn(
                             unresolved_calls.len()
                         ),
                     });
+                }
+
+                if config.status_meter {
+                    append_status_meter(state, config);
                 }
 
                 tool_round += 1;
@@ -1536,6 +1546,17 @@ fn shrink_recent_tool_results(state: &mut AgentState, cap_tokens: u32) {
         }
         let tool_name = tool_name.clone();
         shrink_tool_content(&tool_name, content, cap_tokens);
+    }
+}
+
+// Appended after this round's shrinking so the line is never truncated, and
+// only to the newest message so earlier bytes (and the prefix cache) stay put.
+fn append_status_meter(state: &mut AgentState, config: &AgentLoopConfig) {
+    let context_tokens = state.context_tokens();
+    let window = config.effective_context_window(state.model.context_window);
+    let line = state.run_meter.render(context_tokens, window);
+    if let Some(Message::ToolResult { content, .. }) = state.messages.last_mut() {
+        content.push(ContentBlock::text(line));
     }
 }
 
