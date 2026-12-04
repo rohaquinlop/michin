@@ -357,27 +357,19 @@ async fn test_agent_tool_loop() {
     assert_eq!(texts.join(""), "Tool result received");
 }
 
-#[tokio::test]
-async fn test_agent_retries_empty_assistant_turn() {
+fn empty_response() -> Vec<AssistantMessageEvent> {
+    vec![AssistantMessageEvent::Done {
+        stop_reason: StopReason::Stop,
+        usage: None,
+    }]
+}
+
+async fn prompt_with_responses(responses: Vec<Vec<AssistantMessageEvent>>) -> Agent {
     let model = test_model();
-    let mock = MockProvider::new(vec![
-        vec![AssistantMessageEvent::Done {
-            stop_reason: StopReason::Stop,
-            usage: None,
-        }],
-        vec![
-            AssistantMessageEvent::text_delta("Recovered response"),
-            AssistantMessageEvent::Done {
-                stop_reason: StopReason::Stop,
-                usage: None,
-            },
-        ],
-    ]);
-    let registry = make_registry(mock);
+    let registry = make_registry(MockProvider::new(responses));
     let catalog = Arc::new(TestModelCatalog {
         models: vec![model.clone()],
     });
-
     let agent = Agent::new(
         model,
         registry,
@@ -387,6 +379,22 @@ async fn test_agent_retries_empty_assistant_turn() {
         .prompt(vec![ContentBlock::text("Explain changes")])
         .await
         .unwrap();
+    agent
+}
+
+#[tokio::test]
+async fn test_agent_retries_empty_assistant_turn() {
+    let agent = prompt_with_responses(vec![
+        empty_response(),
+        vec![
+            AssistantMessageEvent::text_delta("Recovered response"),
+            AssistantMessageEvent::Done {
+                stop_reason: StopReason::Stop,
+                usage: None,
+            },
+        ],
+    ])
+    .await;
 
     let state = agent.state().await;
     let last_assistant = state
@@ -413,28 +421,8 @@ async fn test_agent_retries_empty_assistant_turn() {
 
 #[tokio::test]
 async fn test_agent_ends_turn_as_noop_after_empty_retries() {
-    let model = test_model();
-    let empty = || {
-        vec![AssistantMessageEvent::Done {
-            stop_reason: StopReason::Stop,
-            usage: None,
-        }]
-    };
-    let mock = MockProvider::new(vec![empty(), empty(), empty()]);
-    let registry = make_registry(mock);
-    let catalog = Arc::new(TestModelCatalog {
-        models: vec![model.clone()],
-    });
-
-    let agent = Agent::new(
-        model,
-        registry,
-        catalog.list().into_iter().cloned().collect(),
-    );
-    agent
-        .prompt(vec![ContentBlock::text("Explain changes")])
-        .await
-        .unwrap();
+    let agent =
+        prompt_with_responses(vec![empty_response(), empty_response(), empty_response()]).await;
 
     let state = agent.state().await;
     assert_eq!(
