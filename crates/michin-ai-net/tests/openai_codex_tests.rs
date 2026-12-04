@@ -451,3 +451,26 @@ async fn test_ws_stream_invalid_url_returns_error_not_panic() {
     let result = openai_codex::ws_stream("://bad-url", &body, "", "token", Some(1)).await;
     assert!(result.is_err());
 }
+
+#[test]
+fn test_function_call_output_keeps_trailing_status_meter_block() {
+    let mut ctx = codex_ctx();
+    ctx.messages.push(michin_ai::Message::ToolResult {
+        tool_call_id: "call_abc".into(),
+        tool_name: "read".into(),
+        content: vec![
+            ContentBlock::text("output"),
+            ContentBlock::text("[harness] turn 1 | context 10/100 tokens"),
+        ],
+        details: None,
+        is_error: false,
+        timestamp: 2,
+    });
+
+    let out = convert_messages(&codex_model(), &ctx);
+    assert_eq!(out[1]["type"], "function_call_output");
+    assert_eq!(
+        out[1]["output"],
+        "output\n[harness] turn 1 | context 10/100 tokens"
+    );
+}
