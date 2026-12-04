@@ -414,7 +414,7 @@ async fn edit_whitespace_mismatch_error_shows_near_match_excerpt() {
 #[tokio::test]
 async fn bash_captures_stdout_and_succeeds() {
     let dir = TempDir::new().unwrap();
-    let tool = BashTool::new(ctx_for(&dir));
+    let tool = BashTool::new(ctx_for(&dir), false);
     let result = tool
         .execute("t1", serde_json::json!({"command": "echo hi"}), None, None)
         .await
@@ -427,7 +427,7 @@ async fn bash_captures_stdout_and_succeeds() {
 #[tokio::test]
 async fn bash_nonzero_exit_is_error() {
     let dir = TempDir::new().unwrap();
-    let tool = BashTool::new(ctx_for(&dir));
+    let tool = BashTool::new(ctx_for(&dir), false);
     let result = tool
         .execute("t1", serde_json::json!({"command": "exit 3"}), None, None)
         .await
@@ -443,7 +443,7 @@ async fn bash_nonzero_exit_is_error() {
 #[tokio::test]
 async fn bash_stderr_only_is_labeled() {
     let dir = TempDir::new().unwrap();
-    let tool = BashTool::new(ctx_for(&dir));
+    let tool = BashTool::new(ctx_for(&dir), false);
     let result = tool
         .execute(
             "t1",
@@ -464,7 +464,7 @@ async fn bash_runs_in_working_dir_and_strips_cd_prefix() {
     let dir = TempDir::new().unwrap();
     write_file(&dir, "marker.txt", "x").await;
 
-    let tool = BashTool::new(ctx_for(&dir));
+    let tool = BashTool::new(ctx_for(&dir), false);
     let cwd = dir.path().to_string_lossy();
     let result = tool
         .execute(
@@ -488,7 +488,7 @@ async fn bash_runs_in_working_dir_and_strips_cd_prefix() {
 #[tokio::test]
 async fn bash_content_includes_exit_code() {
     let dir = TempDir::new().unwrap();
-    let tool = BashTool::new(ctx_for(&dir));
+    let tool = BashTool::new(ctx_for(&dir), false);
 
     let ok = tool
         .execute("t1", serde_json::json!({"command": "echo hi"}), None, None)
@@ -555,7 +555,7 @@ async fn read_full_file_has_no_pagination_footer() {
 fn bash_with_timeouts(dir: &TempDir, timeouts: BashTimeouts) -> BashTool {
     let mut ctx = ctx_for(dir);
     ctx.bash_timeouts = timeouts;
-    BashTool::new(ctx)
+    BashTool::new(ctx, false)
 }
 
 #[tokio::test]

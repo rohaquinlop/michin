@@ -305,7 +305,7 @@ pub fn builtin_tools(
         std::sync::Arc::new(ReadTool::new(ctx.clone())),
         std::sync::Arc::new(EditTool::new(ctx.clone())),
         std::sync::Arc::new(WriteTool::new(ctx.clone())),
-        std::sync::Arc::new(BashTool::new(ctx.clone())),
+        std::sync::Arc::new(BashTool::new(ctx.clone(), fff_handle.is_some())),
     ];
 
     if let Some(handle) = fff_handle {

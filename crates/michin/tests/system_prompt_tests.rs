@@ -4,7 +4,8 @@ use michin::system_prompt::{
     is_ignorable_dir,
 };
 use michin::tools::{ToolContext, builtin_tools};
-use michin_agent_core::types::AgentTool;
+use michin_agent_core::error::AgentError;
+use michin_agent_core::types::{AgentTool, ToolResult, ToolUpdateSender};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -18,8 +19,8 @@ fn interactive_tools() -> Vec<Arc<dyn AgentTool>> {
     builtin_tools(ToolContext::new(".".into()), Some(Default::default()))
 }
 
-fn tool_description(name: &str) -> String {
-    interactive_tools()
+fn tool_description(tools: &[Arc<dyn AgentTool>], name: &str) -> String {
+    tools
         .iter()
         .find(|t| t.name() == name)
         .map(|t| t.description().to_string())
@@ -58,6 +59,51 @@ fn tools_prompt_lists_every_registered_tool() {
     for tool in &tools {
         assert!(s.contains(&format!("- `{}`: ", tool.name())));
     }
+}
+
+struct CustomProbe;
+
+#[async_trait::async_trait]
+impl AgentTool for CustomProbe {
+    fn name(&self) -> &str {
+        "custom_probe"
+    }
+    fn description(&self) -> &str {
+        "Probe a custom tool.\nSecond line."
+    }
+    fn label(&self) -> &str {
+        "custom_probe"
+    }
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+    async fn execute(
+        &self,
+        _tool_call_id: &str,
+        _args: serde_json::Value,
+        _signal: Option<tokio_util::sync::CancellationToken>,
+        _on_update: Option<ToolUpdateSender>,
+    ) -> Result<ToolResult, AgentError> {
+        unimplemented!("prompt tests never execute tools")
+    }
+}
+
+#[test]
+fn tools_prompt_lists_custom_tools_by_first_line() {
+    let mut tools = print_mode_tools();
+    tools.push(Arc::new(CustomProbe));
+    let s = build_tools_prompt(&tools);
+    assert!(s.contains("- `custom_probe`: Probe a custom tool.\n"));
+    assert!(!s.contains("Second line."));
+}
+
+#[test]
+fn bash_description_names_search_tools_only_when_registered() {
+    let print = tool_description(&print_mode_tools(), "bash");
+    assert!(!print.contains("`find`"));
+    assert!(!print.contains("searching"));
+    let interactive = tool_description(&interactive_tools(), "bash");
+    assert!(interactive.contains("`find`, and `grep`"));
 }
 
 #[test]
@@ -165,7 +211,7 @@ fn response_contract_does_not_duplicate_tool_selection() {
 
 #[test]
 fn bash_description_does_not_promise_temp_file() {
-    let description = tool_description("bash");
+    let description = tool_description(&interactive_tools(), "bash");
     assert!(
         !description.contains("temp file\n") && !description.contains("saved to a temp file"),
         "bash description must not claim truncated output is saved to a temp file"
@@ -174,7 +220,7 @@ fn bash_description_does_not_promise_temp_file() {
 
 #[test]
 fn edit_description_has_recovery_recipe() {
-    assert!(tool_description("edit").contains("copied verbatim"));
+    assert!(tool_description(&interactive_tools(), "edit").contains("copied verbatim"));
 }
 
 #[tokio::test]

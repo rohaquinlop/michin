@@ -110,8 +110,9 @@ pub struct BashTool {
 }
 
 impl BashTool {
-    pub fn new(ctx: ToolContext) -> Self {
-        let description = build_description(&ctx);
+    /// `indexed_search` says whether the `find` and `grep` tools are registered.
+    pub fn new(ctx: ToolContext, indexed_search: bool) -> Self {
+        let description = build_description(&ctx, indexed_search);
         Self { ctx, description }
     }
 }
@@ -119,7 +120,7 @@ impl BashTool {
 /// Render the timeout policy into the tool description so the model knows
 /// the real limits for this session (they are user-configurable). Built once
 /// at construction — byte-stable per session for prefix caching.
-fn build_description(ctx: &ToolContext) -> String {
+fn build_description(ctx: &ToolContext, indexed_search: bool) -> String {
     let t = &ctx.bash_timeouts;
     let timeout_text = match (t.default_ms, t.idle_ms) {
         (Some(d), Some(i)) => format!(
@@ -144,6 +145,13 @@ fn build_description(ctx: &ToolContext) -> String {
         ),
         (None, None) => "No execution timeout is enforced. ".to_string(),
     };
+    let file_tools_text = if indexed_search {
+        "Never use for file reading, writing, editing, or searching — use the `read`, \
+         `write`, `edit`, `find`, and `grep` tools instead."
+    } else {
+        "Never use for file reading, writing, or editing — use the `read`, `write`, and \
+         `edit` tools instead."
+    };
     format!(
         "Execute a bash command. Use ONLY for: running tests (cargo test, npm test), \
          building (cargo build, npm run build), git operations (status, diff, log, \
@@ -155,8 +163,7 @@ fn build_description(ctx: &ToolContext) -> String {
          cut, re-run a narrower command (pipe through `grep`/`head`/`tail`) — do not \
          try to read a temp file. {timeout_text}Do not start servers or watchers in \
          the foreground — background them (`cmd &`) or ask the user to run them. \
-         Never use for file reading, writing, editing, or searching — use the `read`, \
-         `write`, `edit`, `find`, and `grep` tools instead."
+         {file_tools_text}"
     )
 }
 
