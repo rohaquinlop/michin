@@ -1,0 +1,3 @@
+{"label":"a","model":"m","task":"small-bugfix","round":1,"pass":true,"exit_code":0,"wall_seconds":30,"turns":4,"tool_calls":3,"input_tokens":2000,"cached_tokens":1000,"output_tokens":200}
+{"label":"a","model":"m","task":"small-bugfix","round":2,"pass":false,"exit_code":0,"wall_seconds":50,"turns":6,"tool_calls":5,"input_tokens":3000,"cached_tokens":1500,"output_tokens":300}
+{"label":"a","model":"m","task":"add-feature","round":1,"pass":true,"exit_code":0,"wall_seconds":40,"turns":5,"tool_calls":4,"input_tokens":1000,"cached_tokens":500,"output_tokens":100}
