@@ -110,6 +110,43 @@ async fn read_missing_file_is_clear_error() {
     assert!(msg.contains("path not found"), "unexpected error: {msg}");
 }
 
+async fn read_binary_error(name: &str) -> String {
+    let dir = TempDir::new().unwrap();
+    tokio::fs::write(
+        dir.path().join(name),
+        [0x25u8, 0x50, 0xff, 0xfe, 0x00, 0x80],
+    )
+    .await
+    .unwrap();
+    let tool = ReadTool::new(ctx_for(&dir));
+    tool.execute("t1", serde_json::json!({"path": name}), None, None)
+        .await
+        .unwrap_err()
+        .to_string()
+}
+
+#[tokio::test]
+async fn read_binary_pdf_suggests_pdftotext_via_bash() {
+    let msg = read_binary_error("doc.pdf").await;
+    for needle in [
+        "binary .pdf",
+        "`bash`",
+        "pdftotext",
+        "if `command -v pdftotext` finds it",
+    ] {
+        assert!(msg.contains(needle), "missing {needle:?} in: {msg}");
+    }
+}
+
+#[tokio::test]
+async fn read_binary_unknown_ext_suggests_bash_extraction() {
+    let msg = read_binary_error("blob.xyz").await;
+    for needle in ["binary .xyz", "Use `bash` to extract its text"] {
+        assert!(msg.contains(needle), "missing {needle:?} in: {msg}");
+    }
+    assert!(!msg.contains("pdftotext"), "unexpected pdf hint: {msg}");
+}
+
 #[tokio::test]
 async fn read_image_returns_image_block() {
     let dir = TempDir::new().unwrap();
