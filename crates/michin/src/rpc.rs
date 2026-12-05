@@ -121,7 +121,7 @@ async fn prompt(
     registry.set_api_key(model.provider, key);
 
     let mut agent = Agent::new(model.clone(), Arc::new(registry), available_models);
-    agent.set_config(crate::config::to_agent_config(config));
+    agent.set_config(crate::config::to_unattended_agent_config(config));
     let mut tool_ctx = ToolContext::new(working_dir.to_path_buf());
     tool_ctx.bash_timeouts = crate::config::bash_timeouts(config);
     for tool in builtin_tools(tool_ctx, None) {

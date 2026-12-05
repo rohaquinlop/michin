@@ -781,6 +781,91 @@ async fn test_agent_stops_repeated_identical_tool_call_loop() {
     );
 }
 
+fn tool_call_round(id: &str, input: &str) -> Vec<AssistantMessageEvent> {
+    vec![
+        AssistantMessageEvent::ToolCallStart {
+            id: id.into(),
+            name: "mock".into(),
+        },
+        AssistantMessageEvent::tool_call_delta(id, format!(r#"{{"input":"{input}"}}"#)),
+        AssistantMessageEvent::ToolCallEnd { id: id.into() },
+        AssistantMessageEvent::Done {
+            stop_reason: StopReason::ToolUse,
+            usage: None,
+        },
+    ]
+}
+
+/// Runs 20 tool rounds (input chosen per round) and a final answer; returns
+/// the executed tool-result count and the turn end reason.
+async fn run_twenty_tool_rounds(
+    input_for_round: impl Fn(usize) -> String,
+    config: AgentLoopConfig,
+) -> (usize, Option<TurnEndReason>) {
+    let model = test_model();
+    let mut responses: Vec<Vec<AssistantMessageEvent>> = (0..20)
+        .map(|i| tool_call_round(&format!("call_{i}"), &input_for_round(i)))
+        .collect();
+    responses.push(vec![
+        AssistantMessageEvent::text_delta("done"),
+        AssistantMessageEvent::Done {
+            stop_reason: StopReason::Stop,
+            usage: None,
+        },
+    ]);
+    let mut agent = Agent::new(
+        model.clone(),
+        make_registry(MockProvider::new(responses)),
+        vec![model],
+    );
+    agent.set_config(config);
+    agent
+        .add_tool(Arc::new(MockTool::new(
+            "mock",
+            ToolExecutionMode::Sequential,
+        )))
+        .await;
+    agent
+        .prompt(vec![ContentBlock::text("keep going")])
+        .await
+        .unwrap();
+    let state = agent.state().await;
+    let tool_results = state
+        .messages
+        .iter()
+        .filter(|msg| matches!(msg, Message::ToolResult { .. }))
+        .count();
+    (tool_results, state.last_turn_end_reason)
+}
+
+#[tokio::test]
+async fn test_agent_stops_alternating_tool_call_cycle() {
+    let (tool_results, reason) = run_twenty_tool_rounds(
+        |i| if i % 2 == 0 { "a" } else { "b" }.to_string(),
+        AgentLoopConfig::default(),
+    )
+    .await;
+    assert_eq!(
+        tool_results, 7,
+        "an A/B cycle must stop once 7 consecutive rounds reuse a recent call set"
+    );
+    assert_eq!(reason, Some(TurnEndReason::Completed));
+}
+
+#[tokio::test]
+async fn test_agent_stops_at_max_tool_rounds() {
+    let (tool_results, reason) = run_twenty_tool_rounds(
+        |i| format!("step-{i}"),
+        AgentLoopConfig {
+            max_tool_rounds: Some(5),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(tool_results, 5);
+    assert_eq!(reason, Some(TurnEndReason::MaxToolRounds));
+}
+
 #[tokio::test]
 async fn test_duplicate_tool_call_id_in_turn_is_deduped() {
     let model = test_model();

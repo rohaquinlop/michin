@@ -229,7 +229,7 @@ fn content_text(content: &[michin_ai::ContentBlock]) -> Option<String> {
     }
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     let mut chars = text.chars();
     let truncated: String = chars.by_ref().take(max_chars).collect();
     if chars.next().is_some() {

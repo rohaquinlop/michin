@@ -256,6 +256,12 @@ async fn run_tool(
         tool_call_id = %tool_call.id,
         "executing tool"
     );
+    tracing::debug!(
+        tool_name = %tool_call.name,
+        tool_call_id = %tool_call.id,
+        arguments = %crate::compact::truncate_chars(&tool_call.arguments.to_string(), 500),
+        "tool arguments"
+    );
 
     let _ = event_tx.send(AgentEvent::ToolExecutionStart {
         tool_call_id: tool_call.id.clone(),
