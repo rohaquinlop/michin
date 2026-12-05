@@ -1,6 +1,8 @@
 use michin::config::AuthConfig;
 use michin::config::MichiNConfig;
-use michin::config::{bash_timeouts, to_agent_config};
+use michin::config::{
+    DEFAULT_PRINT_MAX_TOOL_ROUNDS, bash_timeouts, to_agent_config, to_print_agent_config,
+};
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -151,4 +153,26 @@ fn test_bash_timeouts_defaults_and_zero_disables() {
     assert_eq!(t.idle_ms, None);
     // Max must never collapse to zero — it falls back to the default bound.
     assert_eq!(t.max_ms, 3_600_000);
+}
+
+#[test]
+fn test_max_tool_rounds_maps_per_mode() {
+    let cases = [
+        ("[agent]\n", None, Some(DEFAULT_PRINT_MAX_TOOL_ROUNDS)),
+        ("[agent]\nmax_tool_rounds = 0\n", None, None),
+        ("[agent]\nmax_tool_rounds = 40\n", Some(40), Some(40)),
+    ];
+    for (toml_text, interactive, print) in cases {
+        let cfg: MichiNConfig = toml::from_str(toml_text).expect("valid agent section");
+        assert_eq!(
+            to_agent_config(&cfg).max_tool_rounds,
+            interactive,
+            "{toml_text}"
+        );
+        assert_eq!(
+            to_print_agent_config(&cfg).max_tool_rounds,
+            print,
+            "{toml_text}"
+        );
+    }
 }

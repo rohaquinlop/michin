@@ -6,13 +6,18 @@ use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-const FAILING_BASH_CALL: &str = r#"data: {"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"exit 3\"}"}}]},"finish_reason":null}]}
+/// A bash tool call with id `call_{n}` running `exit {n}`, so each `n` is a distinct call.
+fn failing_bash_call(n: u32) -> String {
+    format!(
+        r#"data: {{"choices":[{{"index":0,"delta":{{"role":"assistant","tool_calls":[{{"index":0,"id":"call_{n}","type":"function","function":{{"name":"bash","arguments":"{{\"command\":\"exit {n}\"}}"}}}}]}},"finish_reason":null}}]}}
 
-data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+data: {{"choices":[{{"index":0,"delta":{{}},"finish_reason":"tool_calls"}}]}}
 
 data: [DONE]
 
-"#;
+"#
+    )
+}
 
 const FINAL_ANSWER: &str = r#"data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"done"},"finish_reason":null}]}
 
@@ -52,7 +57,7 @@ async fn read_request(stream: &mut TcpStream) {
     }
 }
 
-async fn serve(listener: TcpListener, bodies: Vec<&'static str>) {
+async fn serve(listener: TcpListener, bodies: Vec<String>) {
     for body in bodies {
         let (mut stream, _) = listener.accept().await.expect("accept");
         read_request(&mut stream).await;
@@ -67,12 +72,17 @@ async fn serve(listener: TcpListener, bodies: Vec<&'static str>) {
     }
 }
 
-async fn run_prompt(bodies: Vec<&'static str>) -> Output {
+async fn run_prompt(bodies: Vec<String>, config: Option<&str>) -> Output {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let base_url = format!("http://{}", listener.local_addr().expect("addr"));
     let server = tokio::spawn(serve(listener, bodies));
 
     let home = TempDir::new().expect("home dir");
+    if let Some(config) = config {
+        let michin_dir = home.path().join(".michin");
+        std::fs::create_dir_all(&michin_dir).expect("create .michin");
+        std::fs::write(michin_dir.join("config.toml"), config).expect("write config.toml");
+    }
     let work = TempDir::new().expect("work dir");
     let output = tokio::task::spawn_blocking(move || {
         Command::new(env!("CARGO_BIN_EXE_michin"))
@@ -96,7 +106,7 @@ async fn run_prompt(bodies: Vec<&'static str>) -> Output {
 
 #[tokio::test]
 async fn prompt_exits_zero_after_recovered_tool_error() {
-    let output = run_prompt(vec![FAILING_BASH_CALL, FINAL_ANSWER]).await;
+    let output = run_prompt(vec![failing_bash_call(3), FINAL_ANSWER.into()], None).await;
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("[tool:bash] error"), "stderr: {stderr}");
@@ -110,9 +120,25 @@ async fn prompt_exits_zero_after_recovered_tool_error() {
 
 #[tokio::test]
 async fn prompt_exits_non_zero_when_model_only_returns_empty_responses() {
-    let output = run_prompt(vec![EMPTY_ANSWER, EMPTY_ANSWER, EMPTY_ANSWER]).await;
+    let output = run_prompt(vec![EMPTY_ANSWER.into(); 3], None).await;
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "stderr: {stderr}");
     assert!(stderr.contains("NoopAfterRetry"), "stderr: {stderr}");
+}
+
+#[tokio::test]
+async fn prompt_exits_non_zero_and_names_limit_at_max_tool_rounds() {
+    let bodies = (1..=3).map(failing_bash_call).collect();
+    let output = run_prompt(bodies, Some("[agent]\nmax_tool_rounds = 2\n")).await;
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "stderr: {stderr}");
+    assert_eq!(
+        stderr.matches("[tool:bash] error").count(),
+        2,
+        "stderr: {stderr}"
+    );
+    assert!(stderr.contains("MaxToolRounds"), "stderr: {stderr}");
+    assert!(stderr.contains("limit 2 tool rounds"), "stderr: {stderr}");
 }

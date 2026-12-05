@@ -149,6 +149,10 @@ pub struct AgentSettings {
     /// Maximum same-signature tool-call repeats in one turn before aborting.
     #[serde(default = "default_max_same_tool_call_repeats")]
     pub max_same_tool_call_repeats: u32,
+    /// Tool rounds per turn before the turn stops. Unset: no cap, except print mode
+    /// uses `DEFAULT_PRINT_MAX_TOOL_ROUNDS`. `0` disables the cap.
+    #[serde(default)]
+    pub max_tool_rounds: Option<u32>,
     /// Warn if tool stalls this long.
     #[serde(default = "default_tool_stall_warning_ms")]
     pub tool_stall_warning_ms: u64,
@@ -173,6 +177,7 @@ impl Default for AgentSettings {
     fn default() -> Self {
         Self {
             max_same_tool_call_repeats: default_max_same_tool_call_repeats(),
+            max_tool_rounds: None,
             tool_stall_warning_ms: default_tool_stall_warning_ms(),
             provider_fallback_chain: Vec::new(),
             provider_failure_threshold: default_provider_failure_threshold(),
@@ -568,6 +573,7 @@ pub fn to_agent_config(tc: &MichiNConfig) -> michin_agent_core::AgentLoopConfig 
 
     michin_agent_core::AgentLoopConfig {
         max_same_tool_call_repeats: Some(tc.agent.max_same_tool_call_repeats),
+        max_tool_rounds: tc.agent.max_tool_rounds.filter(|&n| n > 0),
         compaction: michin_agent_core::CompactionConfig {
             enabled: tc.compaction.enabled,
             reserve_tokens: tc.compaction.reserve_tokens,
@@ -595,6 +601,23 @@ pub fn to_agent_config(tc: &MichiNConfig) -> michin_agent_core::AgentLoopConfig 
         command_policy_strict: tc.agent.command_policy_strict,
         status_meter: tc.agent.status_meter,
         ..Default::default()
+    }
+}
+
+/// Print mode has no user to press Esc, so a runaway turn needs a finite
+/// default budget. Interactive and RPC keep no default cap (commit 81954df).
+pub const DEFAULT_PRINT_MAX_TOOL_ROUNDS: u32 = 500;
+
+/// Build the print-mode AgentLoopConfig: `to_agent_config` plus the default round budget.
+pub fn to_print_agent_config(tc: &MichiNConfig) -> michin_agent_core::AgentLoopConfig {
+    michin_agent_core::AgentLoopConfig {
+        max_tool_rounds: Some(
+            tc.agent
+                .max_tool_rounds
+                .unwrap_or(DEFAULT_PRINT_MAX_TOOL_ROUNDS),
+        )
+        .filter(|&n| n > 0),
+        ..to_agent_config(tc)
     }
 }
 
