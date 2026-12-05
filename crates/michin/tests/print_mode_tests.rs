@@ -140,5 +140,5 @@ async fn prompt_exits_non_zero_and_names_limit_at_max_tool_rounds() {
         "stderr: {stderr}"
     );
     assert!(stderr.contains("MaxToolRounds"), "stderr: {stderr}");
-    assert!(stderr.contains("limit 2 tool rounds"), "stderr: {stderr}");
+    assert!(stderr.contains("limit 2 rounds"), "stderr: {stderr}");
 }

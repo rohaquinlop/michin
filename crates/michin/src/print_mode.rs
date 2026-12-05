@@ -43,7 +43,7 @@ pub async fn run_prompt_print_mode(
     let mut tool_ctx = ToolContext::new(working_dir.to_path_buf());
     tool_ctx.bash_timeouts = crate::config::bash_timeouts(config);
     let mut agent = Agent::new(model.clone(), Arc::new(registry), available_models);
-    let agent_config = crate::config::to_print_agent_config(config);
+    let agent_config = crate::config::to_unattended_agent_config(config);
     let max_tool_rounds = agent_config.max_tool_rounds;
     agent.set_config(agent_config);
     for tool in builtin_tools(tool_ctx, None) {
@@ -246,7 +246,7 @@ pub async fn run_continue_print_mode(
     let mut tool_ctx = ToolContext::new(working_dir.to_path_buf());
     tool_ctx.bash_timeouts = crate::config::bash_timeouts(config);
     let mut agent = Agent::new(model.clone(), Arc::new(registry), available_models);
-    let agent_config = crate::config::to_print_agent_config(config);
+    let agent_config = crate::config::to_unattended_agent_config(config);
     let max_tool_rounds = agent_config.max_tool_rounds;
     agent.set_config(agent_config);
     for tool in builtin_tools(tool_ctx, None) {
@@ -398,7 +398,7 @@ pub async fn run_resume_print_mode(
     let mut tool_ctx = ToolContext::new(working_dir.to_path_buf());
     tool_ctx.bash_timeouts = crate::config::bash_timeouts(config);
     let mut agent = Agent::new(model.clone(), Arc::new(registry), available_models);
-    let agent_config = crate::config::to_print_agent_config(config);
+    let agent_config = crate::config::to_unattended_agent_config(config);
     let max_tool_rounds = agent_config.max_tool_rounds;
     agent.set_config(agent_config);
     for tool in builtin_tools(tool_ctx, None) {
@@ -507,7 +507,7 @@ fn ensure_turn_completed(
     match (reason, max_tool_rounds) {
         (Some(TurnEndReason::MaxToolRounds), Some(limit)) => {
             anyhow::bail!(
-                "turn ended without an answer: MaxToolRounds (limit {limit} tool rounds; set [agent].max_tool_rounds, 0 disables)"
+                "turn ended without an answer: MaxToolRounds (limit {limit} rounds; set [agent].max_tool_rounds, 0 disables)"
             )
         }
         (Some(reason), _) if reason != TurnEndReason::Completed => {

@@ -1,7 +1,7 @@
 use michin::config::AuthConfig;
 use michin::config::MichiNConfig;
 use michin::config::{
-    DEFAULT_PRINT_MAX_TOOL_ROUNDS, bash_timeouts, to_agent_config, to_print_agent_config,
+    DEFAULT_UNATTENDED_MAX_TOOL_ROUNDS, bash_timeouts, to_agent_config, to_unattended_agent_config,
 };
 
 fn now_ms() -> u64 {
@@ -158,7 +158,7 @@ fn test_bash_timeouts_defaults_and_zero_disables() {
 #[test]
 fn test_max_tool_rounds_maps_per_mode() {
     let cases = [
-        ("[agent]\n", None, Some(DEFAULT_PRINT_MAX_TOOL_ROUNDS)),
+        ("[agent]\n", None, Some(DEFAULT_UNATTENDED_MAX_TOOL_ROUNDS)),
         ("[agent]\nmax_tool_rounds = 0\n", None, None),
         ("[agent]\nmax_tool_rounds = 40\n", Some(40), Some(40)),
     ];
@@ -170,7 +170,7 @@ fn test_max_tool_rounds_maps_per_mode() {
             "{toml_text}"
         );
         assert_eq!(
-            to_print_agent_config(&cfg).max_tool_rounds,
+            to_unattended_agent_config(&cfg).max_tool_rounds,
             print,
             "{toml_text}"
         );

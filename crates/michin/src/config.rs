@@ -146,11 +146,13 @@ impl Default for ProviderSettings {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentSettings {
-    /// Maximum same-signature tool-call repeats in one turn before aborting.
+    /// Repeating rounds in a row before the turn stops. A round repeats when its
+    /// tool-call set appeared in the last `max_same_tool_call_repeats` rounds.
     #[serde(default = "default_max_same_tool_call_repeats")]
     pub max_same_tool_call_repeats: u32,
-    /// Tool rounds per turn before the turn stops. Unset: no cap, except print mode
-    /// uses `DEFAULT_PRINT_MAX_TOOL_ROUNDS`. `0` disables the cap.
+    /// Rounds per turn before the turn stops. Every model call is a round, including
+    /// empty-response retries and replays. Unset: no cap, except print mode and RPC use
+    /// `DEFAULT_UNATTENDED_MAX_TOOL_ROUNDS`. `0` disables the cap.
     #[serde(default)]
     pub max_tool_rounds: Option<u32>,
     /// Warn if tool stalls this long.
@@ -604,17 +606,18 @@ pub fn to_agent_config(tc: &MichiNConfig) -> michin_agent_core::AgentLoopConfig 
     }
 }
 
-/// Print mode has no user to press Esc, so a runaway turn needs a finite
-/// default budget. Interactive and RPC keep no default cap (commit 81954df).
-pub const DEFAULT_PRINT_MAX_TOOL_ROUNDS: u32 = 500;
+/// Print mode and RPC `prompt` have no user to press Esc and no abort method, so a
+/// runaway turn needs a finite default budget. Interactive keeps no default cap
+/// (commit 81954df).
+pub const DEFAULT_UNATTENDED_MAX_TOOL_ROUNDS: u32 = 500;
 
-/// Build the print-mode AgentLoopConfig: `to_agent_config` plus the default round budget.
-pub fn to_print_agent_config(tc: &MichiNConfig) -> michin_agent_core::AgentLoopConfig {
+/// Build the AgentLoopConfig for print mode and RPC: `to_agent_config` plus the default round budget.
+pub fn to_unattended_agent_config(tc: &MichiNConfig) -> michin_agent_core::AgentLoopConfig {
     michin_agent_core::AgentLoopConfig {
         max_tool_rounds: Some(
             tc.agent
                 .max_tool_rounds
-                .unwrap_or(DEFAULT_PRINT_MAX_TOOL_ROUNDS),
+                .unwrap_or(DEFAULT_UNATTENDED_MAX_TOOL_ROUNDS),
         )
         .filter(|&n| n > 0),
         ..to_agent_config(tc)
