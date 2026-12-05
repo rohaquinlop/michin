@@ -152,6 +152,7 @@ After code changes (not docs): run `cargo fmt && cargo clippy -- -D warnings && 
 - No `git reset --hard`, `git checkout .`, `git clean -fd`, `git stash`. These destroy work.
 - Rebase, don't merge. `git pull --rebase` when needed.
 - If rebase conflict in file you didn't touch, abort and ask user.
+- Issue and PR bodies must stand alone. Never point readers to local or untracked files (gitignored paths such as `docs/`, scratch dirs, absolute local paths). Copy the needed facts into the body.
 
 ## Tool System
 
