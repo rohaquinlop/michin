@@ -273,9 +273,8 @@ async fn run_single_turn(
     let mut sanitized_cache: Vec<Message> = Vec::new();
     let mut sanitized_through: usize = 0;
 
-    // No-progress guard: a round repeats when its call set appeared in the
-    // last `repeat_window` rounds, so A/B/A/B cycles count, not only exact
-    // back-to-back repeats. Any new call set resets the count.
+    // Windowed, not previous-round only: a model cycling A/B/A/B never repeats
+    // back to back and looped for hours in print mode (#27).
     let max_same_tool_call_repeats = config.max_same_tool_call_repeats.unwrap_or(6);
     let repeat_window = max_same_tool_call_repeats.max(1) as usize;
     let mut recent_round_signatures: VecDeque<Vec<String>> = VecDeque::with_capacity(repeat_window);
