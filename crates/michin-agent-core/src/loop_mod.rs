@@ -8,7 +8,7 @@
 //! Outer loop: follow-up turns (until shouldStopAfterTurn or queue empty).
 //! Inner loop: LLM call → tool execution → tool results → repeat.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -273,11 +273,13 @@ async fn run_single_turn(
     let mut sanitized_cache: Vec<Message> = Vec::new();
     let mut sanitized_through: usize = 0;
 
-    // Consecutive identical round guard: detects when the model repeats
-    // the same tool calls round after round.
-    let mut prev_round_signatures: Vec<String> = Vec::new();
-    let mut consecutive_identical_rounds: u32 = 0;
+    // No-progress guard: a round repeats when its call set appeared in the
+    // last `repeat_window` rounds, so A/B/A/B cycles count, not only exact
+    // back-to-back repeats. Any new call set resets the count.
     let max_same_tool_call_repeats = config.max_same_tool_call_repeats.unwrap_or(6);
+    let repeat_window = max_same_tool_call_repeats.max(1) as usize;
+    let mut recent_round_signatures: VecDeque<Vec<String>> = VecDeque::with_capacity(repeat_window);
+    let mut consecutive_repeat_rounds: u32 = 0;
 
     loop {
         drain_queue(steering_queue, state);
@@ -555,10 +557,6 @@ async fn run_single_turn(
                     });
                 }
 
-                // Consecutive identical round guard: compare the sorted,
-                // deduplicated set of tool call signatures for this round
-                // against the previous round. Only counts as a repeat if
-                // the model requests exactly the same operations.
                 let mut current_signatures: Vec<String> = tool_calls
                     .iter()
                     .map(|tc| format!("{}:{}", tc.name, tc.arguments))
@@ -566,22 +564,28 @@ async fn run_single_turn(
                 current_signatures.sort();
                 current_signatures.dedup();
 
-                if current_signatures == prev_round_signatures {
-                    consecutive_identical_rounds += 1;
+                if recent_round_signatures.contains(&current_signatures) {
+                    consecutive_repeat_rounds += 1;
                 } else {
-                    consecutive_identical_rounds = 1;
-                    prev_round_signatures = current_signatures.clone();
+                    consecutive_repeat_rounds = 1;
                 }
+                if recent_round_signatures.len() == repeat_window {
+                    recent_round_signatures.pop_front();
+                }
+                recent_round_signatures.push_back(current_signatures.clone());
 
-                if consecutive_identical_rounds > max_same_tool_call_repeats {
+                if consecutive_repeat_rounds > max_same_tool_call_repeats {
                     let first_sig = current_signatures
                         .first()
                         .cloned()
                         .unwrap_or_else(|| String::from("<none>"));
                     let _ = event_tx.send(AgentEvent::Error {
                         message: format!(
-                            "agent stopped repeating identical tool calls: '{}' in {} consecutive rounds (exceeded {} repeats)",
-                            first_sig, consecutive_identical_rounds, max_same_tool_call_repeats
+                            "agent stopped repeating tool calls: {} consecutive rounds reused a call set from the last {} rounds (exceeded {} repeats); last: '{}'",
+                            consecutive_repeat_rounds,
+                            repeat_window,
+                            max_same_tool_call_repeats,
+                            first_sig
                         ),
                     });
                     state.last_turn_end_reason = Some(TurnEndReason::Completed);
