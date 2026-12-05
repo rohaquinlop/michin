@@ -1,6 +1,6 @@
 //! End-to-end print-mode tests against a fake MiMo server.
 
-use std::process::Command;
+use std::process::{Command, Output};
 
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -17,6 +17,12 @@ data: [DONE]
 const FINAL_ANSWER: &str = r#"data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"done"},"finish_reason":null}]}
 
 data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+"#;
+
+const EMPTY_ANSWER: &str = r#"data: {"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":"stop"}]}
 
 data: [DONE]
 
@@ -61,11 +67,10 @@ async fn serve(listener: TcpListener, bodies: Vec<&'static str>) {
     }
 }
 
-#[tokio::test]
-async fn prompt_exits_zero_after_recovered_tool_error() {
+async fn run_prompt(bodies: Vec<&'static str>) -> Output {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let base_url = format!("http://{}", listener.local_addr().expect("addr"));
-    let server = tokio::spawn(serve(listener, vec![FAILING_BASH_CALL, FINAL_ANSWER]));
+    let server = tokio::spawn(serve(listener, bodies));
 
     let home = TempDir::new().expect("home dir");
     let work = TempDir::new().expect("work dir");
@@ -86,6 +91,12 @@ async fn prompt_exits_zero_after_recovered_tool_error() {
     .await
     .expect("join");
     server.abort();
+    output
+}
+
+#[tokio::test]
+async fn prompt_exits_zero_after_recovered_tool_error() {
+    let output = run_prompt(vec![FAILING_BASH_CALL, FINAL_ANSWER]).await;
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("[tool:bash] error"), "stderr: {stderr}");
@@ -95,4 +106,13 @@ async fn prompt_exits_zero_after_recovered_tool_error() {
         output.status
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "done");
+}
+
+#[tokio::test]
+async fn prompt_exits_non_zero_when_model_only_returns_empty_responses() {
+    let output = run_prompt(vec![EMPTY_ANSWER, EMPTY_ANSWER, EMPTY_ANSWER]).await;
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "stderr: {stderr}");
+    assert!(stderr.contains("NoopAfterRetry"), "stderr: {stderr}");
 }

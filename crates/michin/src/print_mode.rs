@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use michin_agent_core::agent::Agent;
 use michin_agent_core::events::AgentEvent;
+use michin_agent_core::types::TurnEndReason;
 use michin_ai::ModelCatalog;
 use michin_ai_net::default_registry;
 use michin_models::BuiltInCatalog;
@@ -148,7 +149,7 @@ pub async fn run_prompt_print_mode(
         session_mgr.append_entry(&mut session, msg).await?;
     }
 
-    Ok(())
+    ensure_turn_completed(state.last_turn_end_reason)
 }
 
 fn provider_to_string(provider: michin_ai::Provider) -> String {
@@ -345,7 +346,7 @@ pub async fn run_continue_print_mode(
         session_mgr.append_entry(&mut session, msg).await?;
     }
 
-    Ok(())
+    ensure_turn_completed(state.last_turn_end_reason)
 }
 
 /// Resume a specific session in print mode.
@@ -490,7 +491,16 @@ pub async fn run_resume_print_mode(
         session_mgr.append_entry(&mut session, msg).await?;
     }
 
-    Ok(())
+    ensure_turn_completed(state.last_turn_end_reason)
+}
+
+fn ensure_turn_completed(reason: Option<TurnEndReason>) -> anyhow::Result<()> {
+    match reason {
+        Some(reason) if reason != TurnEndReason::Completed => {
+            anyhow::bail!("turn ended without an answer: {reason:?}")
+        }
+        _ => Ok(()),
+    }
 }
 
 fn format_tool_log_summary(result: &michin_agent_core::types::ToolResult) -> String {
