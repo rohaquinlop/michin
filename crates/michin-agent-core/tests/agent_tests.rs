@@ -29,6 +29,7 @@ struct MockProvider {
     call_count: std::sync::atomic::AtomicU32,
     /// Optional: block until released (for testing concurrency).
     block_until_released: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    pause_on_call: std::sync::Mutex<Option<CallPause>>,
     contexts: Arc<std::sync::Mutex<Vec<Context>>>,
 }
 
@@ -38,6 +39,7 @@ impl MockProvider {
             events: std::sync::Mutex::new(responses.into_iter().map(Ok).collect()),
             call_count: std::sync::atomic::AtomicU32::new(0),
             block_until_released: std::sync::Mutex::new(None),
+            pause_on_call: std::sync::Mutex::new(None),
             contexts: Arc::default(),
         }
     }
@@ -47,6 +49,7 @@ impl MockProvider {
             events: std::sync::Mutex::new(responses),
             call_count: std::sync::atomic::AtomicU32::new(0),
             block_until_released: std::sync::Mutex::new(None),
+            pause_on_call: std::sync::Mutex::new(None),
             contexts: Arc::default(),
         }
     }
@@ -62,6 +65,31 @@ impl MockProvider {
         *self.block_until_released.lock().unwrap() = Some(rx);
         tx
     }
+
+    /// Make the zero-based `call`-th stream() call signal the first returned
+    /// Receiver, then wait until the returned Sender is triggered.
+    fn pause_on_call(
+        &self,
+        call: u32,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (reached_tx, reached_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        *self.pause_on_call.lock().unwrap() = Some(CallPause {
+            call,
+            reached: reached_tx,
+            release: release_rx,
+        });
+        (reached_rx, release_tx)
+    }
+}
+
+struct CallPause {
+    call: u32,
+    reached: tokio::sync::oneshot::Sender<()>,
+    release: tokio::sync::oneshot::Receiver<()>,
 }
 
 type EventStream<'a> = Pin<Box<dyn Stream<Item = AssistantMessageEvent> + Send + 'a>>;
@@ -82,6 +110,19 @@ impl LlmProvider for MockProvider {
         };
         if let Some(rx) = rx {
             let _ = rx.await;
+        }
+        let pause = {
+            let mut guard = self.pause_on_call.lock().unwrap();
+            let call = self.call_count.load(std::sync::atomic::Ordering::Relaxed);
+            if guard.as_ref().is_some_and(|p| p.call == call) {
+                guard.take()
+            } else {
+                None
+            }
+        };
+        if let Some(pause) = pause {
+            let _ = pause.reached.send(());
+            let _ = pause.release.await;
         }
 
         self.call_count
@@ -797,8 +838,7 @@ fn tool_call_round(id: &str, input: &str) -> Vec<AssistantMessageEvent> {
 }
 
 /// Runs 20 tool rounds (input chosen per round) and a final answer; returns
-/// the executed tool-result count, the turn end reason, and the `reason` of
-/// each `turn_terminated` run event.
+/// `turn_outcome`.
 async fn run_twenty_tool_rounds(
     input_for_round: impl Fn(usize) -> String,
     config: AgentLoopConfig,
@@ -830,6 +870,12 @@ async fn run_twenty_tool_rounds(
         .prompt(vec![ContentBlock::text("keep going")])
         .await
         .unwrap();
+    turn_outcome(&agent).await
+}
+
+/// Returns the executed tool-result count, the turn end reason, and the
+/// `reason` of each `turn_terminated` run event.
+async fn turn_outcome(agent: &Agent) -> (usize, Option<TurnEndReason>, Vec<String>) {
     let state = agent.state().await;
     let tool_results = state
         .messages
@@ -874,6 +920,50 @@ async fn test_repeat_guard_off_when_limit_is_none() {
     )
     .await;
     assert_eq!(tool_results, 20);
+    assert_eq!(reason, Some(TurnEndReason::Completed));
+    assert_eq!(terminated_reasons, ["Completed"]);
+}
+
+#[tokio::test]
+async fn test_steering_resets_repeat_guard() {
+    let model = test_model();
+    let mut responses: Vec<Vec<AssistantMessageEvent>> = (0..11)
+        .map(|i| tool_call_round(&format!("call_{i}"), "same"))
+        .collect();
+    responses.push(vec![
+        AssistantMessageEvent::text_delta("done"),
+        AssistantMessageEvent::Done {
+            stop_reason: StopReason::Stop,
+            usage: None,
+        },
+    ]);
+    let mock = MockProvider::new(responses);
+    // Call 4 is the fifth round; the steer aborts it, so 10 calls execute.
+    let (reached, release) = mock.pause_on_call(4);
+    let agent = Arc::new(Agent::new(model.clone(), make_registry(mock), vec![model]));
+    agent
+        .add_tool(Arc::new(MockTool::new(
+            "mock",
+            ToolExecutionMode::Sequential,
+        )))
+        .await;
+    let agent_clone = agent.clone();
+    let handle = tokio::spawn(async move {
+        agent_clone
+            .prompt(vec![ContentBlock::text("keep going")])
+            .await
+    });
+
+    reached.await.unwrap();
+    agent.steer(vec![ContentBlock::text("try once more")]);
+    release.send(()).unwrap();
+    handle.await.unwrap().unwrap();
+
+    let (tool_results, reason, terminated_reasons) = turn_outcome(&agent).await;
+    assert_eq!(
+        tool_results, 10,
+        "steering must restart the repeat count, so 6 same rounds after it still run"
+    );
     assert_eq!(reason, Some(TurnEndReason::Completed));
     assert_eq!(terminated_reasons, ["Completed"]);
 }

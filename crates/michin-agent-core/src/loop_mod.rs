@@ -281,7 +281,11 @@ async fn run_single_turn(
     let mut consecutive_repeat_rounds: u32 = 0;
 
     loop {
-        drain_queue(steering_queue, state);
+        // New user input is progress, not a repeat (#38).
+        if drain_queue(steering_queue, state) {
+            recent_round_signatures.clear();
+            consecutive_repeat_rounds = 0;
+        }
         steering_has_items.store(false, Ordering::Relaxed);
         check_abort!(abort_token, steering_has_items);
 
@@ -716,6 +720,8 @@ async fn run_single_turn(
             Err(AgentError::Aborted) => {
                 state.is_streaming = false;
                 if drain_queue(steering_queue, state) {
+                    recent_round_signatures.clear();
+                    consecutive_repeat_rounds = 0;
                     steering_has_items.store(false, Ordering::Relaxed);
                     steering_abort.store(false, Ordering::SeqCst);
                     tracing::debug!("aborted for steering, continuing turn");
