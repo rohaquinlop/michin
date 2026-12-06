@@ -36,7 +36,6 @@ pub async fn run_prompt_print_mode(
     save_and_check(&agent, &session_mgr, &mut session, 0, max_tool_rounds).await
 }
 
-/// Builds the agent shared by every print-mode path; returns it with its round budget.
 async fn build_agent(
     config: &MichiNConfig,
     working_dir: &Path,
@@ -85,7 +84,6 @@ async fn build_agent(
     Ok((agent, max_tool_rounds))
 }
 
-/// Prompts with `input`, or continues the loaded history when it is `None`, and streams events.
 async fn run_and_stream(
     agent: &Arc<Agent>,
     working_dir: &Path,
@@ -155,7 +153,6 @@ async fn run_and_stream(
     result.map_err(|e| anyhow::anyhow!("agent error: {e}"))
 }
 
-/// Appends agent messages after the first `saved_count` to the session, then checks the end reason.
 async fn save_and_check(
     agent: &Agent,
     session_mgr: &SessionManager,
