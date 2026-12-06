@@ -12,7 +12,7 @@ use michin_models::BuiltInCatalog;
 use tokio::sync::broadcast;
 
 use crate::config::MichiNConfig;
-use crate::session::SessionManager;
+use crate::session::{Session, SessionManager};
 use crate::system_prompt::{
     SystemPromptConfig, build_active_overlays, build_resource_context, build_system_prompt,
 };
@@ -30,16 +30,25 @@ pub async fn run_prompt_print_mode(
     let session_mgr = SessionManager::new(working_dir);
     let mut session = session_mgr.open_by_id(session_id).await?;
 
-    // Resolve model + auth with provider fallback.
+    let (agent, max_tool_rounds) = build_agent(config, working_dir, model_id).await?;
+    let agent = Arc::new(agent);
+    run_and_stream(&agent, working_dir, Some(prompt)).await?;
+    save_and_check(&agent, &session_mgr, &mut session, 0, max_tool_rounds).await
+}
+
+/// Builds the agent shared by every print-mode path; returns it with its round budget.
+async fn build_agent(
+    config: &MichiNConfig,
+    working_dir: &Path,
+    model_id: &str,
+) -> anyhow::Result<(Agent, Option<u32>)> {
     let catalog = BuiltInCatalog::new();
     let available_models: Vec<michin_ai::Model> = catalog.list().into_iter().cloned().collect();
     let (model, api_key) = resolve_auth(config, &catalog, model_id).await?;
 
-    // Provider registry.
     let registry = default_registry();
     registry.set_api_key(model.provider, &api_key);
 
-    // Register tools.
     let mut tool_ctx = ToolContext::new(working_dir.to_path_buf());
     tool_ctx.bash_timeouts = crate::config::bash_timeouts(config);
     let mut agent = Agent::new(model.clone(), Arc::new(registry), available_models);
@@ -49,13 +58,10 @@ pub async fn run_prompt_print_mode(
     for tool in builtin_tools(tool_ctx, None) {
         agent.add_tool(tool).await;
     }
-
-    // Load custom tools from ~/.michin/tools/*.rhai and ./.michin/tools/*.rhai.
     for tool in crate::scripts::load_custom_tools(working_dir).await {
         agent.add_tool(tool).await;
     }
 
-    // Build and set the system prompt for prompt mode.
     let tools = agent.state().await.tools.clone();
     let system_blocks = build_system_prompt(
         working_dir,
@@ -76,24 +82,30 @@ pub async fn run_prompt_print_mode(
         .set_volatile_overlays(build_active_overlays(false))
         .await;
 
-    let agent = Arc::new(agent);
+    Ok((agent, max_tool_rounds))
+}
 
-    // Subscribe to events.
+/// Prompts with `input`, or continues the loaded history when it is `None`, and streams events.
+async fn run_and_stream(
+    agent: &Arc<Agent>,
+    working_dir: &Path,
+    input: Option<&str>,
+) -> anyhow::Result<()> {
     let mut events = agent.subscribe();
 
-    // Spawn the agent loop.
-    let prompt_owned = prompt.to_string();
     let agent_for_spawn = agent.clone();
-    let mention_working_dir = working_dir.to_path_buf();
-    let agent_handle = tokio::spawn(async move {
-        agent_for_spawn
-            .prompt(
-                crate::mentions::expand_file_mentions(&mention_working_dir, &prompt_owned).await,
-            )
-            .await
-    });
+    let agent_handle = if let Some(text) = input {
+        let text = text.to_string();
+        let mention_working_dir = working_dir.to_path_buf();
+        tokio::spawn(async move {
+            agent_for_spawn
+                .prompt(crate::mentions::expand_file_mentions(&mention_working_dir, &text).await)
+                .await
+        })
+    } else {
+        tokio::spawn(async move { agent_for_spawn.continue_().await })
+    };
 
-    // Consume events.
     let mut aborted = false;
     loop {
         match events.recv().await {
@@ -136,19 +148,24 @@ pub async fn run_prompt_print_mode(
         }
     }
 
-    // Wait for agent to finish.
     let result = agent_handle.await?;
-
     if aborted {
         eprintln!("\n[aborted]");
     }
+    result.map_err(|e| anyhow::anyhow!("agent error: {e}"))
+}
 
-    result.map_err(|e| anyhow::anyhow!("agent error: {e}"))?;
-
-    // Save conversation to session file.
+/// Appends agent messages after the first `saved_count` to the session, then checks the end reason.
+async fn save_and_check(
+    agent: &Agent,
+    session_mgr: &SessionManager,
+    session: &mut Session,
+    saved_count: usize,
+    max_tool_rounds: Option<u32>,
+) -> anyhow::Result<()> {
     let state = agent.state().await;
-    for msg in &state.messages {
-        session_mgr.append_entry(&mut session, msg).await?;
+    for msg in &state.messages[saved_count..] {
+        session_mgr.append_entry(session, msg).await?;
     }
 
     ensure_turn_completed(state.last_turn_end_reason, max_tool_rounds)
@@ -234,123 +251,15 @@ pub async fn run_continue_print_mode(
         })
         .unwrap_or_else(|| model_id.to_string());
 
-    let catalog = BuiltInCatalog::new();
-    let available_models: Vec<michin_ai::Model> = catalog.list().into_iter().cloned().collect();
-    let (model, api_key) = resolve_auth(config, &catalog, &effective_model).await?;
-
-    // Provider registry.
-    let registry = default_registry();
-    registry.set_api_key(model.provider, &api_key);
-
-    // Register tools.
-    let mut tool_ctx = ToolContext::new(working_dir.to_path_buf());
-    tool_ctx.bash_timeouts = crate::config::bash_timeouts(config);
-    let mut agent = Agent::new(model.clone(), Arc::new(registry), available_models);
-    let agent_config = crate::config::to_unattended_agent_config(config);
-    let max_tool_rounds = agent_config.max_tool_rounds;
-    agent.set_config(agent_config);
-    for tool in builtin_tools(tool_ctx, None) {
-        agent.add_tool(tool).await;
-    }
-    for tool in crate::scripts::load_custom_tools(working_dir).await {
-        agent.add_tool(tool).await;
-    }
-
-    // Build and set system prompt.
-    let tools = agent.state().await.tools.clone();
-    let system_blocks = build_system_prompt(
+    run_with_history(
+        config,
         working_dir,
-        &SystemPromptConfig {
-            model_id: &effective_model,
-            thinking_level: Some("medium"),
-            max_context_window: Some(250_000),
-            tools: &tools,
-        },
+        &effective_model,
+        &session_mgr,
+        &mut session,
+        follow_up,
     )
-    .await;
-    agent.set_system_prompt(system_blocks).await;
-    let resource_blocks = build_resource_context(working_dir).await;
-    if !resource_blocks.is_empty() {
-        agent.set_resource_context(resource_blocks).await;
-    }
-    agent
-        .set_volatile_overlays(build_active_overlays(false))
-        .await;
-
-    // Load past messages into agent state.
-    agent.load_messages(session.messages.clone()).await;
-
-    let agent = Arc::new(agent);
-    let mut events = agent.subscribe();
-
-    // Spawn agent: either prompt with follow-up or continue_.
-    let agent_for_spawn = agent.clone();
-    let agent_handle = if let Some(text) = follow_up {
-        let text = text.to_string();
-        let mention_working_dir = working_dir.to_path_buf();
-        tokio::spawn(async move {
-            agent_for_spawn
-                .prompt(crate::mentions::expand_file_mentions(&mention_working_dir, &text).await)
-                .await
-        })
-    } else {
-        tokio::spawn(async move { agent_for_spawn.continue_().await })
-    };
-
-    // Consume events.
-    let mut aborted = false;
-    loop {
-        match events.recv().await {
-            Ok(event) => match event {
-                AgentEvent::TextDelta { text } => {
-                    print!("{text}");
-                }
-                AgentEvent::ThinkingDelta { thinking } => {
-                    eprintln!("[thinking] {thinking}");
-                }
-                AgentEvent::ToolCallStart { name, .. } => {
-                    eprintln!("[tool:{name}] calling...");
-                }
-                AgentEvent::ToolExecutionEnd { result } => {
-                    let status = if result.is_error { "error" } else { "done" };
-                    eprintln!("[tool:{}] {status}", result.tool_name);
-                    let summary = format_tool_log_summary(&result);
-                    if !summary.is_empty() {
-                        eprintln!("{summary}");
-                    }
-                }
-                AgentEvent::Error { message } => {
-                    eprintln!("[error] {message}");
-                }
-                AgentEvent::AgentEnd { aborted: a } => {
-                    aborted = a;
-                    break;
-                }
-                _ => {}
-            },
-            Err(broadcast::error::RecvError::Lagged(n)) => {
-                eprintln!("[warning] event lag: {n} messages skipped");
-            }
-            Err(broadcast::error::RecvError::Closed) => {
-                break;
-            }
-        }
-    }
-
-    let result = agent_handle.await?;
-    if aborted {
-        eprintln!("\n[aborted]");
-    }
-    result.map_err(|e| anyhow::anyhow!("agent error: {e}"))?;
-
-    // Save new messages to session.
-    let state = agent.state().await;
-    let saved_count = session.messages.len();
-    for msg in &state.messages[saved_count..] {
-        session_mgr.append_entry(&mut session, msg).await?;
-    }
-
-    ensure_turn_completed(state.last_turn_end_reason, max_tool_rounds)
+    .await
 }
 
 /// Resume a specific session in print mode.
@@ -388,116 +297,31 @@ pub async fn run_resume_print_mode(
                 .unwrap_or_else(|| "gpt-5.5".into())
         });
 
-    let catalog = BuiltInCatalog::new();
-    let available_models: Vec<michin_ai::Model> = catalog.list().into_iter().cloned().collect();
-    let (model, api_key) = resolve_auth(config, &catalog, &effective_model).await?;
-
-    let registry = default_registry();
-    registry.set_api_key(model.provider, &api_key);
-
-    let mut tool_ctx = ToolContext::new(working_dir.to_path_buf());
-    tool_ctx.bash_timeouts = crate::config::bash_timeouts(config);
-    let mut agent = Agent::new(model.clone(), Arc::new(registry), available_models);
-    let agent_config = crate::config::to_unattended_agent_config(config);
-    let max_tool_rounds = agent_config.max_tool_rounds;
-    agent.set_config(agent_config);
-    for tool in builtin_tools(tool_ctx, None) {
-        agent.add_tool(tool).await;
-    }
-    for tool in crate::scripts::load_custom_tools(working_dir).await {
-        agent.add_tool(tool).await;
-    }
-
-    let tools = agent.state().await.tools.clone();
-    let system_blocks = build_system_prompt(
+    run_with_history(
+        config,
         working_dir,
-        &SystemPromptConfig {
-            model_id: &effective_model,
-            thinking_level: Some("medium"),
-            max_context_window: Some(250_000),
-            tools: &tools,
-        },
+        &effective_model,
+        &session_mgr,
+        &mut session,
+        follow_up,
     )
-    .await;
-    agent.set_system_prompt(system_blocks).await;
-    let resource_blocks = build_resource_context(working_dir).await;
-    if !resource_blocks.is_empty() {
-        agent.set_resource_context(resource_blocks).await;
-    }
-    agent
-        .set_volatile_overlays(build_active_overlays(false))
-        .await;
+    .await
+}
 
+async fn run_with_history(
+    config: &MichiNConfig,
+    working_dir: &Path,
+    model_id: &str,
+    session_mgr: &SessionManager,
+    session: &mut Session,
+    follow_up: Option<&str>,
+) -> anyhow::Result<()> {
+    let (agent, max_tool_rounds) = build_agent(config, working_dir, model_id).await?;
     agent.load_messages(session.messages.clone()).await;
-
     let agent = Arc::new(agent);
-    let mut events = agent.subscribe();
-
-    let agent_for_spawn = agent.clone();
-    let agent_handle = if let Some(text) = follow_up {
-        let text = text.to_string();
-        let mention_working_dir = working_dir.to_path_buf();
-        tokio::spawn(async move {
-            agent_for_spawn
-                .prompt(crate::mentions::expand_file_mentions(&mention_working_dir, &text).await)
-                .await
-        })
-    } else {
-        tokio::spawn(async move { agent_for_spawn.continue_().await })
-    };
-
-    let mut aborted = false;
-    loop {
-        match events.recv().await {
-            Ok(event) => match event {
-                AgentEvent::TextDelta { text } => {
-                    print!("{text}");
-                }
-                AgentEvent::ThinkingDelta { thinking } => {
-                    eprintln!("[thinking] {thinking}");
-                }
-                AgentEvent::ToolCallStart { name, .. } => {
-                    eprintln!("[tool:{name}] calling...");
-                }
-                AgentEvent::ToolExecutionEnd { result } => {
-                    let status = if result.is_error { "error" } else { "done" };
-                    eprintln!("[tool:{}] {status}", result.tool_name);
-                    let summary = format_tool_log_summary(&result);
-                    if !summary.is_empty() {
-                        eprintln!("{summary}");
-                    }
-                }
-                AgentEvent::Error { message } => {
-                    eprintln!("[error] {message}");
-                }
-                AgentEvent::AgentEnd { aborted: a } => {
-                    aborted = a;
-                    break;
-                }
-                _ => {}
-            },
-            Err(broadcast::error::RecvError::Lagged(n)) => {
-                eprintln!("[warning] event lag: {n} messages skipped");
-            }
-            Err(broadcast::error::RecvError::Closed) => {
-                break;
-            }
-        }
-    }
-
-    let result = agent_handle.await?;
-    if aborted {
-        eprintln!("\n[aborted]");
-    }
-    result.map_err(|e| anyhow::anyhow!("agent error: {e}"))?;
-
-    let state = agent.state().await;
+    run_and_stream(&agent, working_dir, follow_up).await?;
     let saved_count = session.messages.len();
-    for msg in &state.messages[saved_count..] {
-        session_mgr.append_entry(&mut session, msg).await?;
-    }
-
-    ensure_turn_completed(state.last_turn_end_reason, max_tool_rounds)
+    save_and_check(&agent, session_mgr, session, saved_count, max_tool_rounds).await
 }
 
 fn ensure_turn_completed(
