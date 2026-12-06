@@ -156,6 +156,9 @@ pub struct AgentSettings {
     /// `DEFAULT_UNATTENDED_MAX_TOOL_ROUNDS`. `0` disables the cap.
     #[serde(default)]
     pub max_tool_rounds: Option<u32>,
+    /// Wall-clock ms per turn, checked between rounds. Unset or `0`: no limit in any mode.
+    #[serde(default)]
+    pub max_turn_ms: Option<u64>,
     /// Warn if tool stalls this long.
     #[serde(default = "default_tool_stall_warning_ms")]
     pub tool_stall_warning_ms: u64,
@@ -181,6 +184,7 @@ impl Default for AgentSettings {
         Self {
             max_same_tool_call_repeats: default_max_same_tool_call_repeats(),
             max_tool_rounds: None,
+            max_turn_ms: None,
             tool_stall_warning_ms: default_tool_stall_warning_ms(),
             provider_fallback_chain: Vec::new(),
             provider_failure_threshold: default_provider_failure_threshold(),
@@ -577,6 +581,7 @@ pub fn to_agent_config(tc: &MichiNConfig) -> michin_agent_core::AgentLoopConfig 
     michin_agent_core::AgentLoopConfig {
         max_same_tool_call_repeats: Some(tc.agent.max_same_tool_call_repeats).filter(|&n| n > 0),
         max_tool_rounds: tc.agent.max_tool_rounds.filter(|&n| n > 0),
+        max_turn_ms: tc.agent.max_turn_ms.filter(|&n| n > 0),
         compaction: michin_agent_core::CompactionConfig {
             enabled: tc.compaction.enabled,
             reserve_tokens: tc.compaction.reserve_tokens,

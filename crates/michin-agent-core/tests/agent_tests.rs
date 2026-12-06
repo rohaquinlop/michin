@@ -29,6 +29,7 @@ struct MockProvider {
     call_count: std::sync::atomic::AtomicU32,
     /// Optional: block until released (for testing concurrency).
     block_until_released: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    pause_on_call: std::sync::Mutex<Option<CallPause>>,
     contexts: Arc<std::sync::Mutex<Vec<Context>>>,
 }
 
@@ -38,6 +39,7 @@ impl MockProvider {
             events: std::sync::Mutex::new(responses.into_iter().map(Ok).collect()),
             call_count: std::sync::atomic::AtomicU32::new(0),
             block_until_released: std::sync::Mutex::new(None),
+            pause_on_call: std::sync::Mutex::new(None),
             contexts: Arc::default(),
         }
     }
@@ -47,6 +49,7 @@ impl MockProvider {
             events: std::sync::Mutex::new(responses),
             call_count: std::sync::atomic::AtomicU32::new(0),
             block_until_released: std::sync::Mutex::new(None),
+            pause_on_call: std::sync::Mutex::new(None),
             contexts: Arc::default(),
         }
     }
@@ -62,6 +65,31 @@ impl MockProvider {
         *self.block_until_released.lock().unwrap() = Some(rx);
         tx
     }
+
+    /// Make the zero-based `call`-th stream() call signal the first returned
+    /// Receiver, then wait until the returned Sender is triggered.
+    fn pause_on_call(
+        &self,
+        call: u32,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (reached_tx, reached_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        *self.pause_on_call.lock().unwrap() = Some(CallPause {
+            call,
+            reached: reached_tx,
+            release: release_rx,
+        });
+        (reached_rx, release_tx)
+    }
+}
+
+struct CallPause {
+    call: u32,
+    reached: tokio::sync::oneshot::Sender<()>,
+    release: tokio::sync::oneshot::Receiver<()>,
 }
 
 type EventStream<'a> = Pin<Box<dyn Stream<Item = AssistantMessageEvent> + Send + 'a>>;
@@ -82,6 +110,19 @@ impl LlmProvider for MockProvider {
         };
         if let Some(rx) = rx {
             let _ = rx.await;
+        }
+        let pause = {
+            let mut guard = self.pause_on_call.lock().unwrap();
+            let call = self.call_count.load(std::sync::atomic::Ordering::Relaxed);
+            if guard.as_ref().is_some_and(|p| p.call == call) {
+                guard.take()
+            } else {
+                None
+            }
+        };
+        if let Some(pause) = pause {
+            let _ = pause.reached.send(());
+            let _ = pause.release.await;
         }
 
         self.call_count
@@ -130,6 +171,7 @@ struct MockTool {
     description: String,
     label: String,
     mode: ToolExecutionMode,
+    delay: std::time::Duration,
 }
 
 impl MockTool {
@@ -139,6 +181,7 @@ impl MockTool {
             description: format!("Tool: {name}"),
             label: name.to_string(),
             mode,
+            delay: std::time::Duration::ZERO,
         }
     }
 }
@@ -177,6 +220,7 @@ impl AgentTool for MockTool {
         _signal: Option<tokio_util::sync::CancellationToken>,
         _on_update: Option<ToolUpdateSender>,
     ) -> Result<ToolResult, AgentError> {
+        tokio::time::sleep(self.delay).await;
         Ok(ToolResult {
             tool_call_id: tool_call_id.to_string(),
             tool_name: self.name.clone(),
@@ -433,6 +477,63 @@ async fn test_agent_ends_turn_as_noop_after_empty_retries() {
         state.last_run_report.as_ref().and_then(|r| r.outcome),
         Some(TurnEndReason::NoopAfterRetry)
     );
+}
+
+fn incomplete_tool_call_round(id: &str) -> Vec<AssistantMessageEvent> {
+    vec![
+        AssistantMessageEvent::ToolCallStart {
+            id: id.into(),
+            name: "mock".into(),
+        },
+        AssistantMessageEvent::tool_call_delta(id, r#"{"input":"#),
+        AssistantMessageEvent::Done {
+            stop_reason: StopReason::ToolUse,
+            usage: None,
+        },
+    ]
+}
+
+#[tokio::test]
+async fn test_incomplete_tool_calls_end_turn_after_retries() {
+    let responses = (0..10)
+        .map(|i| incomplete_tool_call_round(&format!("call_{i}")))
+        .collect();
+    let mock = MockProvider::new(responses);
+    let agent = agent_with_mock_tool(mock, AgentLoopConfig::default()).await;
+    agent.prompt(vec![ContentBlock::text("go")]).await.unwrap();
+
+    let (tool_results, reason, terminated_reasons) = turn_outcome(&agent).await;
+    let assistant_messages = agent
+        .state()
+        .await
+        .messages
+        .iter()
+        .filter(|msg| matches!(msg, Message::Assistant { .. }))
+        .count();
+    assert_eq!(assistant_messages, 3);
+    assert_eq!(tool_results, 0);
+    assert_eq!(reason, Some(TurnEndReason::NoopAfterRetry));
+    assert_eq!(terminated_reasons, ["NoopAfterRetry"]);
+}
+
+#[tokio::test]
+async fn test_good_round_resets_incomplete_tool_call_retries() {
+    let mut responses = vec![
+        incomplete_tool_call_round("bad_0"),
+        incomplete_tool_call_round("bad_1"),
+        tool_call_round("good", "step"),
+        incomplete_tool_call_round("bad_2"),
+        incomplete_tool_call_round("bad_3"),
+    ];
+    responses.extend(tool_rounds_then_done(0, |_| String::new()));
+    let mock = MockProvider::new(responses);
+    let agent = agent_with_mock_tool(mock, AgentLoopConfig::default()).await;
+    agent.prompt(vec![ContentBlock::text("go")]).await.unwrap();
+
+    let (tool_results, reason, terminated_reasons) = turn_outcome(&agent).await;
+    assert_eq!(tool_results, 1);
+    assert_eq!(reason, Some(TurnEndReason::Completed));
+    assert_eq!(terminated_reasons, ["Completed"]);
 }
 
 #[tokio::test]
@@ -797,14 +898,26 @@ fn tool_call_round(id: &str, input: &str) -> Vec<AssistantMessageEvent> {
 }
 
 /// Runs 20 tool rounds (input chosen per round) and a final answer; returns
-/// the executed tool-result count, the turn end reason, and the `reason` of
-/// each `turn_terminated` run event.
+/// `turn_outcome`.
 async fn run_twenty_tool_rounds(
     input_for_round: impl Fn(usize) -> String,
     config: AgentLoopConfig,
 ) -> (usize, Option<TurnEndReason>, Vec<String>) {
-    let model = test_model();
-    let mut responses: Vec<Vec<AssistantMessageEvent>> = (0..20)
+    let mock = MockProvider::new(tool_rounds_then_done(20, input_for_round));
+    let agent = agent_with_mock_tool(mock, config).await;
+    agent
+        .prompt(vec![ContentBlock::text("keep going")])
+        .await
+        .unwrap();
+    turn_outcome(&agent).await
+}
+
+/// `rounds` single-call tool rounds (input chosen per round), then a final answer.
+fn tool_rounds_then_done(
+    rounds: usize,
+    input_for_round: impl Fn(usize) -> String,
+) -> Vec<Vec<AssistantMessageEvent>> {
+    let mut responses: Vec<Vec<AssistantMessageEvent>> = (0..rounds)
         .map(|i| tool_call_round(&format!("call_{i}"), &input_for_round(i)))
         .collect();
     responses.push(vec![
@@ -814,22 +927,29 @@ async fn run_twenty_tool_rounds(
             usage: None,
         },
     ]);
-    let mut agent = Agent::new(
-        model.clone(),
-        make_registry(MockProvider::new(responses)),
-        vec![model],
-    );
+    responses
+}
+
+async fn agent_with_mock_tool(mock: MockProvider, config: AgentLoopConfig) -> Agent {
+    agent_with_tool(
+        mock,
+        config,
+        MockTool::new("mock", ToolExecutionMode::Sequential),
+    )
+    .await
+}
+
+async fn agent_with_tool(mock: MockProvider, config: AgentLoopConfig, tool: MockTool) -> Agent {
+    let model = test_model();
+    let mut agent = Agent::new(model.clone(), make_registry(mock), vec![model]);
     agent.set_config(config);
+    agent.add_tool(Arc::new(tool)).await;
     agent
-        .add_tool(Arc::new(MockTool::new(
-            "mock",
-            ToolExecutionMode::Sequential,
-        )))
-        .await;
-    agent
-        .prompt(vec![ContentBlock::text("keep going")])
-        .await
-        .unwrap();
+}
+
+/// Returns the executed tool-result count, the turn end reason, and the
+/// `reason` of each `turn_terminated` run event.
+async fn turn_outcome(agent: &Agent) -> (usize, Option<TurnEndReason>, Vec<String>) {
     let state = agent.state().await;
     let tool_results = state
         .messages
@@ -879,6 +999,33 @@ async fn test_repeat_guard_off_when_limit_is_none() {
 }
 
 #[tokio::test]
+async fn test_steering_resets_repeat_guard() {
+    let mock = MockProvider::new(tool_rounds_then_done(11, |_| "same".to_string()));
+    // Call 4 is the fifth round; the steer aborts it, so 10 calls execute.
+    let (reached, release) = mock.pause_on_call(4);
+    let agent = Arc::new(agent_with_mock_tool(mock, AgentLoopConfig::default()).await);
+    let agent_clone = agent.clone();
+    let handle = tokio::spawn(async move {
+        agent_clone
+            .prompt(vec![ContentBlock::text("keep going")])
+            .await
+    });
+
+    reached.await.unwrap();
+    agent.steer(vec![ContentBlock::text("try once more")]);
+    release.send(()).unwrap();
+    handle.await.unwrap().unwrap();
+
+    let (tool_results, reason, terminated_reasons) = turn_outcome(&agent).await;
+    assert_eq!(
+        tool_results, 10,
+        "steering must restart the repeat count, so 6 same rounds after it still run"
+    );
+    assert_eq!(reason, Some(TurnEndReason::Completed));
+    assert_eq!(terminated_reasons, ["Completed"]);
+}
+
+#[tokio::test]
 async fn test_agent_stops_at_max_tool_rounds() {
     let (tool_results, reason, terminated_reasons) = run_twenty_tool_rounds(
         |i| format!("step-{i}"),
@@ -891,6 +1038,32 @@ async fn test_agent_stops_at_max_tool_rounds() {
     assert_eq!(tool_results, 5);
     assert_eq!(reason, Some(TurnEndReason::MaxToolRounds));
     assert_eq!(terminated_reasons, ["MaxToolRounds"]);
+}
+
+#[tokio::test]
+async fn test_agent_stops_at_max_turn_duration() {
+    let mock = MockProvider::new(tool_rounds_then_done(5, |i| format!("step-{i}")));
+    let slow_tool = MockTool {
+        delay: std::time::Duration::from_millis(100),
+        ..MockTool::new("mock", ToolExecutionMode::Sequential)
+    };
+    let config = AgentLoopConfig {
+        max_turn_ms: Some(50),
+        ..Default::default()
+    };
+    let agent = agent_with_tool(mock, config, slow_tool).await;
+    agent
+        .prompt(vec![ContentBlock::text("keep going")])
+        .await
+        .unwrap();
+
+    let (tool_results, reason, terminated_reasons) = turn_outcome(&agent).await;
+    assert_eq!(
+        tool_results, 1,
+        "the running tool finishes; the next round does not start"
+    );
+    assert_eq!(reason, Some(TurnEndReason::MaxTurnDuration));
+    assert_eq!(terminated_reasons, ["MaxTurnDuration"]);
 }
 
 #[tokio::test]

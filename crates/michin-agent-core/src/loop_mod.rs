@@ -264,6 +264,7 @@ async fn run_single_turn(
         state.messages.push(msg);
     }
 
+    let turn_started = Instant::now();
     let mut tool_round: u32 = 0;
     let mut empty_assistant_retries: u32 = 0;
 
@@ -281,7 +282,11 @@ async fn run_single_turn(
     let mut consecutive_repeat_rounds: u32 = 0;
 
     loop {
-        drain_queue(steering_queue, state);
+        // New user input is progress, not a repeat (#38).
+        if drain_queue(steering_queue, state) {
+            recent_round_signatures.clear();
+            consecutive_repeat_rounds = 0;
+        }
         steering_has_items.store(false, Ordering::Relaxed);
         check_abort!(abort_token, steering_has_items);
 
@@ -308,6 +313,21 @@ async fn run_single_turn(
                 event_tx,
                 TurnEndReason::MaxToolRounds,
                 format!("reached max tool rounds ({max_rounds})"),
+                turn_index,
+                tool_round,
+            );
+            return Ok(());
+        }
+
+        if let Some(max_ms) = config.max_turn_ms
+            && turn_started.elapsed().as_millis() >= u128::from(max_ms)
+        {
+            tracing::warn!("max turn duration reached ({max_ms} ms)");
+            terminate_turn(
+                state,
+                event_tx,
+                TurnEndReason::MaxTurnDuration,
+                format!("reached max turn duration ({max_ms} ms)"),
                 turn_index,
                 tool_round,
             );
@@ -716,6 +736,8 @@ async fn run_single_turn(
             Err(AgentError::Aborted) => {
                 state.is_streaming = false;
                 if drain_queue(steering_queue, state) {
+                    recent_round_signatures.clear();
+                    consecutive_repeat_rounds = 0;
                     steering_has_items.store(false, Ordering::Relaxed);
                     steering_abort.store(false, Ordering::SeqCst);
                     tracing::debug!("aborted for steering, continuing turn");

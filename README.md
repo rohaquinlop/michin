@@ -358,6 +358,7 @@ stream_idle_timeout_ms = 90000
 [agent]
 max_same_tool_call_repeats = 6
 # max_tool_rounds = 500
+# max_turn_ms = 1800000
 tool_stall_warning_ms = 8000
 provider_fallback_chain = []
 provider_failure_threshold = 3
@@ -390,6 +391,7 @@ Every field has a sensible default — an empty config file is valid, and every 
 - `[provider].stream_idle_timeout_ms` (u64, default: `90000`): max gap between stream events once a response is streaming. A healthy stream emits deltas continuously while generating; a gap this long means a dead connection and triggers a retry. Raise it if a provider legitimately pauses the stream longer without keep-alives.
 - `[agent].max_same_tool_call_repeats` (u32, default: `6`): primary loop guard. A round repeats when its tool-call set appeared in the last `max_same_tool_call_repeats` rounds, so exact repeats and short cycles (A/B/A/B) both count. The turn stops with `RepeatedToolCalls` after more than this many repeating rounds in a row; any new call set resets the count. Print mode then exits non-zero. `0` disables the guard.
 - `[agent].max_tool_rounds` (u32, optional): rounds per turn before the turn stops with `MaxToolRounds`. Every model call is a round, including empty-response retries and replays. Unset: no cap in interactive mode, `500` in print mode (`michin prompt`) and RPC `prompt`. Print mode then exits non-zero with a message that names the limit. `0` disables the cap.
+- `[agent].max_turn_ms` (u64, optional): wall-clock ms per turn. Checked between rounds, so a running tool call or model stream finishes first; the turn then stops with `MaxTurnDuration`. Unset: no limit in any mode. Print mode then exits non-zero with a message that names the limit. `0` disables the limit.
 - `[agent].tool_stall_warning_ms` (u64, default: `8000`): warn if a tool execution stalls longer than this.
 - `[agent].provider_fallback_chain` (string[], default: `[]`): optional fallback model IDs in preference order.
 - `[agent].provider_failure_threshold` (u32, default: `3`): circuit breaker failure threshold.

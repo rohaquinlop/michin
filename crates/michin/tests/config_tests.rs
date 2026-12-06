@@ -193,3 +193,21 @@ fn test_max_tool_rounds_maps_per_mode() {
         );
     }
 }
+
+#[test]
+fn test_max_turn_ms_zero_or_unset_disables_in_every_mode() {
+    let cases = [
+        ("[agent]\n", None),
+        ("[agent]\nmax_turn_ms = 0\n", None),
+        ("[agent]\nmax_turn_ms = 600000\n", Some(600_000)),
+    ];
+    for (toml_text, expected) in cases {
+        let cfg: MichiNConfig = toml::from_str(toml_text).expect("valid agent section");
+        assert_eq!(to_agent_config(&cfg).max_turn_ms, expected, "{toml_text}");
+        assert_eq!(
+            to_unattended_agent_config(&cfg).max_turn_ms,
+            expected,
+            "{toml_text}"
+        );
+    }
+}

@@ -205,6 +205,7 @@ default = "default"
 [agent]
 max_same_tool_call_repeats = 6
 # max_tool_rounds = 500
+# max_turn_ms = 1800000
 tool_stall_warning_ms = 8000
 tool_timeout_ms = 60000
 provider_fallback_chain = []
