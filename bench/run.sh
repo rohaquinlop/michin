@@ -5,16 +5,21 @@ set -euo pipefail
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 MICHIN="${MICHIN:-michin}"
 SESSIONS_DIR="$HOME/.michin/sessions"
+DEFAULT_TIMEOUT=1800
+TIMEOUT_EXIT_CODE=124
+KILL_GRACE_SECONDS=5
 
 usage() {
     cat <<'EOF'
 Usage:
-  bench/run.sh --model <id> --rounds <n> --label <name> [--task <name>]...
+  bench/run.sh --model <id> --rounds <n> --label <name> [--task <name>]... [--timeout <seconds>]
   bench/run.sh --check-fixtures
   bench/run.sh --self-test
 
 Env:
   MICHIN               michin binary (default: michin on PATH)
+
+--timeout: wall-clock limit per run (default 1800, 0 = none).
 EOF
 }
 
@@ -40,7 +45,7 @@ find_session() {
 
 session_metrics() {
     local file="$1"
-    if [[ -z "$file" || ! -f "$file" ]]; then
+    if [[ -z "$file" || ! -s "$file" ]]; then
         echo '{"turns":null,"tool_calls":null,"input_tokens":null,"cached_tokens":null,"output_tokens":null}'
         return
     fi
@@ -53,16 +58,48 @@ session_metrics() {
     }' "$file"
 }
 
+process_tree() {
+    local child
+    echo "$1"
+    for child in $(pgrep -P "$1" || true); do
+        process_tree "$child"
+    done
+}
+
+# The bash tool puts each command in its own process group, so killing michin
+# or its group would orphan a running build. Walk the tree instead.
+kill_tree() {
+    local pids waited=0
+    read -r -a pids <<<"$(process_tree "$1" | tr '\n' ' ')"
+    kill -TERM "${pids[@]}" 2>/dev/null || true
+    while kill -0 "$1" 2>/dev/null && [[ "$waited" -lt "$KILL_GRACE_SECONDS" ]]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    kill -KILL "${pids[@]}" 2>/dev/null || true
+}
+
 run_one() {
-    local task="$1" round="$2" model="$3" label="$4" out="$5"
-    local tdir="$BENCH_DIR/tasks/$task" work log start end code pass session metrics
+    local task="$1" round="$2" model="$3" label="$4" out="$5" timeout="$6"
+    local tdir="$BENCH_DIR/tasks/$task" work log start end code pass session metrics pid timed_out=false
     work="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/michin-bench-$task.XXXXXX")" && pwd -P)"
     log="$work.log"
     bash "$tdir/setup.sh" "$work" >/dev/null
 
     start=$(date +%s)
     code=0
-    "$MICHIN" -m "$model" -C "$work" prompt "$(cat "$tdir/prompt.md")" >"$log" 2>&1 || code=$?
+    "$MICHIN" -m "$model" -C "$work" prompt "$(cat "$tdir/prompt.md")" >"$log" 2>&1 &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        if [[ "$timeout" -gt 0 && $(($(date +%s) - start)) -ge "$timeout" ]]; then
+            kill_tree "$pid"
+            timed_out=true
+            break
+        fi
+        sleep 1
+    done
+    wait "$pid" || code=$?
+    [[ "$timed_out" == false ]] || code=$TIMEOUT_EXIT_CODE
     end=$(date +%s)
 
     pass=false
@@ -85,18 +122,20 @@ run_one() {
 }
 
 run_bench() {
-    local model="" rounds="" label="" tasks=() task round out
+    local model="" rounds="" label="" timeout="$DEFAULT_TIMEOUT" tasks=() task round out
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --model) model="$2"; shift 2 ;;
             --rounds) rounds="$2"; shift 2 ;;
             --label) label="$2"; shift 2 ;;
             --task) tasks+=("$2"); shift 2 ;;
+            --timeout) timeout="$2"; shift 2 ;;
             *) usage >&2; die "unknown argument: $1" ;;
         esac
     done
     [[ -n "$model" && -n "$rounds" && -n "$label" ]] || { usage >&2; die "--model, --rounds and --label are required"; }
     [[ "$rounds" =~ ^[1-9][0-9]*$ ]] || die "--rounds must be a positive integer"
+    [[ "$timeout" =~ ^[0-9]+$ ]] || die "--timeout must be a non-negative integer"
     [[ "$label" =~ ^[A-Za-z0-9._-]+$ ]] || die "--label may use only letters, digits, '.', '_' and '-'"
     [[ ${#tasks[@]} -gt 0 ]] || read -r -a tasks <<<"$(task_names | tr '\n' ' ')"
     for task in "${tasks[@]}"; do
@@ -108,7 +147,7 @@ run_bench() {
     [[ ! -e "$out" ]] || die "$out exists; use a new --label"
     for round in $(seq 1 "$rounds"); do
         for task in "${tasks[@]}"; do
-            run_one "$task" "$round" "$model" "$label" "$out"
+            run_one "$task" "$round" "$model" "$label" "$out" "$timeout"
         done
     done
     echo "results: $out"
@@ -150,16 +189,21 @@ while [[ $# -gt 0 ]]; do
         *) shift ;;
     esac
 done
-touch "$work/done.txt"
-cp "$FIXTURE_SESSION" "$HOME/.michin/sessions/s1.jsonl"
+: >"$HOME/.michin/sessions/s1.jsonl"
 jq -n --arg p "$work" --arg f "$HOME/.michin/sessions/s1.jsonl" \
     '{sessions: [{id: "s1", path: $f, project: $p, created_at: 1}]}' >"$HOME/.michin/sessions/index.json"
+sleep "${STUB_SLEEP:-0}"
+touch "$work/done.txt"
+cp "$FIXTURE_SESSION" "$HOME/.michin/sessions/s1.jsonl"
 EOF
     chmod +x "$tmp/michin"
 
-    MICHIN="$tmp/michin" HOME="$tmp/home" \
-        FIXTURE_SESSION="$BENCH_DIR/fixtures/session.jsonl" \
-        bash "$tmp/bench/run.sh" --model stub-model --rounds 1 --label selftest >/dev/null
+    run_stub() {
+        MICHIN="$tmp/michin" HOME="$tmp/home" \
+            FIXTURE_SESSION="$BENCH_DIR/fixtures/session.jsonl" \
+            bash "$tmp/bench/run.sh" --model stub-model --rounds 1 "$@" >/dev/null
+    }
+    run_stub --label selftest
 
     line="$(cat "$tmp/bench/results/selftest.jsonl")"
     for field in label model task round pass exit_code wall_seconds turns tool_calls \
@@ -173,6 +217,13 @@ EOF
         and .input_tokens == 3000 and .cached_tokens == 1500 and .output_tokens == 300' \
         <<<"$line" >/dev/null; then
         echo "FAIL run.sh: unexpected values: $line"
+        failed=1
+    fi
+
+    STUB_SLEEP=30 run_stub --label timeout --timeout 1
+    line="$(cat "$tmp/bench/results/timeout.jsonl")"
+    if ! jq -e '.exit_code == 124 and .pass == false and .wall_seconds < 10 and .turns == null' <<<"$line" >/dev/null; then
+        echo "FAIL run.sh: unexpected timed-out row: $line"
         failed=1
     fi
 
