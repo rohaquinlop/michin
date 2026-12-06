@@ -275,8 +275,8 @@ async fn run_single_turn(
 
     // Windowed, not previous-round only: a model cycling A/B/A/B never repeats
     // back to back and looped for hours in print mode (#27).
-    let max_same_tool_call_repeats = config.max_same_tool_call_repeats.unwrap_or(6);
-    let repeat_window = max_same_tool_call_repeats.max(1) as usize;
+    let max_same_tool_call_repeats = config.max_same_tool_call_repeats;
+    let repeat_window = max_same_tool_call_repeats.map_or(0, |n| n.max(1) as usize);
     let mut recent_round_signatures: VecDeque<Vec<String>> = VecDeque::with_capacity(repeat_window);
     let mut consecutive_repeat_rounds: u32 = 0;
 
@@ -303,13 +303,14 @@ async fn run_single_turn(
                     ("reason".to_string(), "MaxRounds".to_string()),
                 ],
             );
-            state.last_turn_end_reason = Some(TurnEndReason::MaxToolRounds);
-            let _ = event_tx.send(AgentEvent::TurnTerminated {
-                reason: TurnEndReason::MaxToolRounds,
-                details: format!("reached max tool rounds ({max_rounds})"),
-                turn: turn_index,
-                round: tool_round,
-            });
+            terminate_turn(
+                state,
+                event_tx,
+                TurnEndReason::MaxToolRounds,
+                format!("reached max tool rounds ({max_rounds})"),
+                turn_index,
+                tool_round,
+            );
             return Ok(());
         }
 
@@ -556,45 +557,48 @@ async fn run_single_turn(
                     });
                 }
 
-                let mut current_signatures: Vec<String> = tool_calls
-                    .iter()
-                    .map(|tc| format!("{}:{}", tc.name, tc.arguments))
-                    .collect();
-                current_signatures.sort();
-                current_signatures.dedup();
+                if let Some(max_same_tool_call_repeats) = max_same_tool_call_repeats {
+                    let mut current_signatures: Vec<String> = tool_calls
+                        .iter()
+                        .map(|tc| format!("{}:{}", tc.name, tc.arguments))
+                        .collect();
+                    current_signatures.sort();
+                    current_signatures.dedup();
 
-                if recent_round_signatures.contains(&current_signatures) {
-                    consecutive_repeat_rounds += 1;
-                } else {
-                    consecutive_repeat_rounds = 1;
-                }
-                if recent_round_signatures.len() == repeat_window {
-                    recent_round_signatures.pop_front();
-                }
-                recent_round_signatures.push_back(current_signatures.clone());
+                    if recent_round_signatures.contains(&current_signatures) {
+                        consecutive_repeat_rounds += 1;
+                    } else {
+                        consecutive_repeat_rounds = 1;
+                    }
+                    if recent_round_signatures.len() == repeat_window {
+                        recent_round_signatures.pop_front();
+                    }
+                    recent_round_signatures.push_back(current_signatures.clone());
 
-                if consecutive_repeat_rounds > max_same_tool_call_repeats {
-                    let first_sig = current_signatures
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| String::from("<none>"));
-                    let _ = event_tx.send(AgentEvent::Error {
-                        message: format!(
-                            "agent stopped repeating tool calls: {} consecutive rounds reused a call set from the last {} rounds (exceeded {} repeats); last: '{}'",
-                            consecutive_repeat_rounds,
-                            repeat_window,
-                            max_same_tool_call_repeats,
-                            first_sig
-                        ),
-                    });
-                    state.last_turn_end_reason = Some(TurnEndReason::Completed);
-                    let _ = event_tx.send(AgentEvent::TurnTerminated {
-                        reason: TurnEndReason::Completed,
-                        details: "stopped due to repeated tool calls".to_string(),
-                        turn: turn_index,
-                        round: tool_round,
-                    });
-                    return Ok(());
+                    if consecutive_repeat_rounds > max_same_tool_call_repeats {
+                        let first_sig = current_signatures
+                            .first()
+                            .cloned()
+                            .unwrap_or_else(|| String::from("<none>"));
+                        let _ = event_tx.send(AgentEvent::Error {
+                            message: format!(
+                                "agent stopped repeating tool calls: {} consecutive rounds reused a call set from the last {} rounds (exceeded {} repeats); last: '{}'",
+                                consecutive_repeat_rounds,
+                                repeat_window,
+                                max_same_tool_call_repeats,
+                                first_sig
+                            ),
+                        });
+                        terminate_turn(
+                            state,
+                            event_tx,
+                            TurnEndReason::RepeatedToolCalls,
+                            "stopped due to repeated tool calls".to_string(),
+                            turn_index,
+                            tool_round,
+                        );
+                        return Ok(());
+                    }
                 }
 
                 // Execute tools. Command policy: always-on safety net.

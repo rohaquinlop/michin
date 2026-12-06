@@ -236,6 +236,7 @@ pub enum TurnEndReason {
     ToolFailure,
     MaxToolRounds,
     NoopAfterRetry,
+    RepeatedToolCalls,
     AbortedByUser,
     SafetyRejected,
 }
