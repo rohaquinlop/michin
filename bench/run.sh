@@ -16,10 +16,11 @@ Usage:
   bench/run.sh --check-fixtures
   bench/run.sh --self-test
 
+Options:
+  --timeout <seconds>  wall-clock limit per run (default 1800, 0 = none)
+
 Env:
   MICHIN               michin binary (default: michin on PATH)
-
---timeout: wall-clock limit per run (default 1800, 0 = none).
 EOF
 }
 
@@ -66,13 +67,21 @@ process_tree() {
     done
 }
 
+any_alive() {
+    local pid
+    for pid in "$@"; do
+        kill -0 "$pid" 2>/dev/null && return 0
+    done
+    return 1
+}
+
 # The bash tool puts each command in its own process group, so killing michin
 # or its group would orphan a running build. Walk the tree instead.
 kill_tree() {
     local pids waited=0
     read -r -a pids <<<"$(process_tree "$1" | tr '\n' ' ')"
     kill -TERM "${pids[@]}" 2>/dev/null || true
-    while kill -0 "$1" 2>/dev/null && [[ "$waited" -lt "$KILL_GRACE_SECONDS" ]]; do
+    while any_alive "${pids[@]}" && [[ "$waited" -lt "$KILL_GRACE_SECONDS" ]]; do
         sleep 1
         waited=$((waited + 1))
     done
