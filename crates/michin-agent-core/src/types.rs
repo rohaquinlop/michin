@@ -80,6 +80,9 @@ impl ExtensionStatusRow {
 pub struct AgentLoopConfig {
     pub max_tool_rounds: Option<u32>,
     pub max_same_tool_call_repeats: Option<u32>,
+    /// Wall-clock budget for one turn, checked between rounds; a running tool or
+    /// stream is not interrupted.
+    pub max_turn_ms: Option<u64>,
     pub max_tokens: Option<u32>,
     pub temperature: Option<f64>,
     pub include_usage: bool,
@@ -117,6 +120,7 @@ impl Default for AgentLoopConfig {
         Self {
             max_tool_rounds: None,
             max_same_tool_call_repeats: Some(6),
+            max_turn_ms: None,
             max_tokens: None,
             temperature: None,
             include_usage: false,
@@ -235,6 +239,7 @@ pub enum TurnEndReason {
     ProviderFailure,
     ToolFailure,
     MaxToolRounds,
+    MaxTurnDuration,
     NoopAfterRetry,
     RepeatedToolCalls,
     AbortedByUser,

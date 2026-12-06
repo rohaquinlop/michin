@@ -264,6 +264,7 @@ async fn run_single_turn(
         state.messages.push(msg);
     }
 
+    let turn_started = Instant::now();
     let mut tool_round: u32 = 0;
     let mut empty_assistant_retries: u32 = 0;
 
@@ -312,6 +313,21 @@ async fn run_single_turn(
                 event_tx,
                 TurnEndReason::MaxToolRounds,
                 format!("reached max tool rounds ({max_rounds})"),
+                turn_index,
+                tool_round,
+            );
+            return Ok(());
+        }
+
+        if let Some(max_ms) = config.max_turn_ms
+            && turn_started.elapsed().as_millis() >= u128::from(max_ms)
+        {
+            tracing::warn!("max turn duration reached ({max_ms} ms)");
+            terminate_turn(
+                state,
+                event_tx,
+                TurnEndReason::MaxTurnDuration,
+                format!("reached max turn duration ({max_ms} ms)"),
                 turn_index,
                 tool_round,
             );

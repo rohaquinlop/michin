@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use michin_agent_core::agent::Agent;
 use michin_agent_core::events::AgentEvent;
-use michin_agent_core::types::TurnEndReason;
+use michin_agent_core::types::{AgentLoopConfig, TurnEndReason};
 use michin_ai::ModelCatalog;
 use michin_ai_net::default_registry;
 use michin_models::BuiltInCatalog;
@@ -30,17 +30,17 @@ pub async fn run_prompt_print_mode(
     let session_mgr = SessionManager::new(working_dir);
     let mut session = session_mgr.open_by_id(session_id).await?;
 
-    let (agent, max_tool_rounds) = build_agent(config, working_dir, model_id).await?;
+    let (agent, loop_config) = build_agent(config, working_dir, model_id).await?;
     let agent = Arc::new(agent);
     run_and_stream(&agent, working_dir, Some(prompt)).await?;
-    save_and_check(&agent, &session_mgr, &mut session, 0, max_tool_rounds).await
+    save_and_check(&agent, &session_mgr, &mut session, 0, &loop_config).await
 }
 
 async fn build_agent(
     config: &MichiNConfig,
     working_dir: &Path,
     model_id: &str,
-) -> anyhow::Result<(Agent, Option<u32>)> {
+) -> anyhow::Result<(Agent, AgentLoopConfig)> {
     let catalog = BuiltInCatalog::new();
     let available_models: Vec<michin_ai::Model> = catalog.list().into_iter().cloned().collect();
     let (model, api_key) = resolve_auth(config, &catalog, model_id).await?;
@@ -52,8 +52,7 @@ async fn build_agent(
     tool_ctx.bash_timeouts = crate::config::bash_timeouts(config);
     let mut agent = Agent::new(model.clone(), Arc::new(registry), available_models);
     let agent_config = crate::config::to_unattended_agent_config(config);
-    let max_tool_rounds = agent_config.max_tool_rounds;
-    agent.set_config(agent_config);
+    agent.set_config(agent_config.clone());
     for tool in builtin_tools(tool_ctx, None) {
         agent.add_tool(tool).await;
     }
@@ -81,7 +80,7 @@ async fn build_agent(
         .set_volatile_overlays(build_active_overlays(false))
         .await;
 
-    Ok((agent, max_tool_rounds))
+    Ok((agent, agent_config))
 }
 
 async fn run_and_stream(
@@ -158,14 +157,14 @@ async fn save_and_check(
     session_mgr: &SessionManager,
     session: &mut Session,
     saved_count: usize,
-    max_tool_rounds: Option<u32>,
+    loop_config: &AgentLoopConfig,
 ) -> anyhow::Result<()> {
     let state = agent.state().await;
     for msg in &state.messages[saved_count..] {
         session_mgr.append_entry(session, msg).await?;
     }
 
-    ensure_turn_completed(state.last_turn_end_reason, max_tool_rounds)
+    ensure_turn_completed(state.last_turn_end_reason, loop_config)
 }
 
 fn provider_to_string(provider: michin_ai::Provider) -> String {
@@ -313,25 +312,30 @@ async fn run_with_history(
     session: &mut Session,
     follow_up: Option<&str>,
 ) -> anyhow::Result<()> {
-    let (agent, max_tool_rounds) = build_agent(config, working_dir, model_id).await?;
+    let (agent, loop_config) = build_agent(config, working_dir, model_id).await?;
     agent.load_messages(session.messages.clone()).await;
     let agent = Arc::new(agent);
     run_and_stream(&agent, working_dir, follow_up).await?;
     let saved_count = session.messages.len();
-    save_and_check(&agent, session_mgr, session, saved_count, max_tool_rounds).await
+    save_and_check(&agent, session_mgr, session, saved_count, &loop_config).await
 }
 
 fn ensure_turn_completed(
     reason: Option<TurnEndReason>,
-    max_tool_rounds: Option<u32>,
+    loop_config: &AgentLoopConfig,
 ) -> anyhow::Result<()> {
-    match (reason, max_tool_rounds) {
-        (Some(TurnEndReason::MaxToolRounds), Some(limit)) => {
+    match (reason, loop_config.max_tool_rounds, loop_config.max_turn_ms) {
+        (Some(TurnEndReason::MaxToolRounds), Some(limit), _) => {
             anyhow::bail!(
                 "turn ended without an answer: MaxToolRounds (limit {limit} rounds; set [agent].max_tool_rounds, 0 disables)"
             )
         }
-        (Some(reason), _) if reason != TurnEndReason::Completed => {
+        (Some(TurnEndReason::MaxTurnDuration), _, Some(limit)) => {
+            anyhow::bail!(
+                "turn ended without an answer: MaxTurnDuration (limit {limit} ms; set [agent].max_turn_ms, 0 disables)"
+            )
+        }
+        (Some(reason), _, _) if reason != TurnEndReason::Completed => {
             anyhow::bail!("turn ended without an answer: {reason:?}")
         }
         _ => Ok(()),
@@ -393,4 +397,22 @@ fn find_model_by_id(catalog: &BuiltInCatalog, model_id: &str) -> Option<michin_a
         .into_iter()
         .find(|m| m.id == model_id)
         .cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_turn_duration_error_names_the_config_key() {
+        let loop_config = AgentLoopConfig {
+            max_turn_ms: Some(600_000),
+            ..Default::default()
+        };
+        let err = ensure_turn_completed(Some(TurnEndReason::MaxTurnDuration), &loop_config)
+            .expect_err("a duration stop must fail the print run");
+        let message = err.to_string();
+        assert!(message.contains("600000 ms"), "{message}");
+        assert!(message.contains("[agent].max_turn_ms"), "{message}");
+    }
 }

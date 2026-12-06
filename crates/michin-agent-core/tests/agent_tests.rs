@@ -171,6 +171,7 @@ struct MockTool {
     description: String,
     label: String,
     mode: ToolExecutionMode,
+    delay: std::time::Duration,
 }
 
 impl MockTool {
@@ -180,6 +181,7 @@ impl MockTool {
             description: format!("Tool: {name}"),
             label: name.to_string(),
             mode,
+            delay: std::time::Duration::ZERO,
         }
     }
 }
@@ -218,6 +220,7 @@ impl AgentTool for MockTool {
         _signal: Option<tokio_util::sync::CancellationToken>,
         _on_update: Option<ToolUpdateSender>,
     ) -> Result<ToolResult, AgentError> {
+        tokio::time::sleep(self.delay).await;
         Ok(ToolResult {
             tool_call_id: tool_call_id.to_string(),
             tool_name: self.name.clone(),
@@ -928,15 +931,19 @@ fn tool_rounds_then_done(
 }
 
 async fn agent_with_mock_tool(mock: MockProvider, config: AgentLoopConfig) -> Agent {
+    agent_with_tool(
+        mock,
+        config,
+        MockTool::new("mock", ToolExecutionMode::Sequential),
+    )
+    .await
+}
+
+async fn agent_with_tool(mock: MockProvider, config: AgentLoopConfig, tool: MockTool) -> Agent {
     let model = test_model();
     let mut agent = Agent::new(model.clone(), make_registry(mock), vec![model]);
     agent.set_config(config);
-    agent
-        .add_tool(Arc::new(MockTool::new(
-            "mock",
-            ToolExecutionMode::Sequential,
-        )))
-        .await;
+    agent.add_tool(Arc::new(tool)).await;
     agent
 }
 
@@ -1031,6 +1038,32 @@ async fn test_agent_stops_at_max_tool_rounds() {
     assert_eq!(tool_results, 5);
     assert_eq!(reason, Some(TurnEndReason::MaxToolRounds));
     assert_eq!(terminated_reasons, ["MaxToolRounds"]);
+}
+
+#[tokio::test]
+async fn test_agent_stops_at_max_turn_duration() {
+    let mock = MockProvider::new(tool_rounds_then_done(5, |i| format!("step-{i}")));
+    let slow_tool = MockTool {
+        delay: std::time::Duration::from_millis(100),
+        ..MockTool::new("mock", ToolExecutionMode::Sequential)
+    };
+    let config = AgentLoopConfig {
+        max_turn_ms: Some(50),
+        ..Default::default()
+    };
+    let agent = agent_with_tool(mock, config, slow_tool).await;
+    agent
+        .prompt(vec![ContentBlock::text("keep going")])
+        .await
+        .unwrap();
+
+    let (tool_results, reason, terminated_reasons) = turn_outcome(&agent).await;
+    assert_eq!(
+        tool_results, 1,
+        "the running tool finishes; the next round does not start"
+    );
+    assert_eq!(reason, Some(TurnEndReason::MaxTurnDuration));
+    assert_eq!(terminated_reasons, ["MaxTurnDuration"]);
 }
 
 #[tokio::test]
