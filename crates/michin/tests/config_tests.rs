@@ -156,6 +156,23 @@ fn test_bash_timeouts_defaults_and_zero_disables() {
 }
 
 #[test]
+fn test_max_same_tool_call_repeats_zero_disables_guard() {
+    let cases = [
+        ("[agent]\n", Some(6)),
+        ("[agent]\nmax_same_tool_call_repeats = 0\n", None),
+        ("[agent]\nmax_same_tool_call_repeats = 3\n", Some(3)),
+    ];
+    for (toml_text, expected) in cases {
+        let cfg: MichiNConfig = toml::from_str(toml_text).expect("valid agent section");
+        assert_eq!(
+            to_agent_config(&cfg).max_same_tool_call_repeats,
+            expected,
+            "{toml_text}"
+        );
+    }
+}
+
+#[test]
 fn test_max_tool_rounds_maps_per_mode() {
     let cases = [
         ("[agent]\n", None, Some(DEFAULT_UNATTENDED_MAX_TOOL_ROUNDS)),

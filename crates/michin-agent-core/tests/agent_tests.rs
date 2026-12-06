@@ -864,6 +864,21 @@ async fn test_agent_stops_alternating_tool_call_cycle() {
 }
 
 #[tokio::test]
+async fn test_repeat_guard_off_when_limit_is_none() {
+    let (tool_results, reason, terminated_reasons) = run_twenty_tool_rounds(
+        |_| "same".to_string(),
+        AgentLoopConfig {
+            max_same_tool_call_repeats: None,
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(tool_results, 20);
+    assert_eq!(reason, Some(TurnEndReason::Completed));
+    assert_eq!(terminated_reasons, ["Completed"]);
+}
+
+#[tokio::test]
 async fn test_agent_stops_at_max_tool_rounds() {
     let (tool_results, reason, terminated_reasons) = run_twenty_tool_rounds(
         |i| format!("step-{i}"),
