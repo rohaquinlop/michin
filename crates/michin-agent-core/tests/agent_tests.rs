@@ -843,8 +843,21 @@ async fn run_twenty_tool_rounds(
     input_for_round: impl Fn(usize) -> String,
     config: AgentLoopConfig,
 ) -> (usize, Option<TurnEndReason>, Vec<String>) {
-    let model = test_model();
-    let mut responses: Vec<Vec<AssistantMessageEvent>> = (0..20)
+    let mock = MockProvider::new(tool_rounds_then_done(20, input_for_round));
+    let agent = agent_with_mock_tool(mock, config).await;
+    agent
+        .prompt(vec![ContentBlock::text("keep going")])
+        .await
+        .unwrap();
+    turn_outcome(&agent).await
+}
+
+/// `rounds` single-call tool rounds (input chosen per round), then a final answer.
+fn tool_rounds_then_done(
+    rounds: usize,
+    input_for_round: impl Fn(usize) -> String,
+) -> Vec<Vec<AssistantMessageEvent>> {
+    let mut responses: Vec<Vec<AssistantMessageEvent>> = (0..rounds)
         .map(|i| tool_call_round(&format!("call_{i}"), &input_for_round(i)))
         .collect();
     responses.push(vec![
@@ -854,11 +867,12 @@ async fn run_twenty_tool_rounds(
             usage: None,
         },
     ]);
-    let mut agent = Agent::new(
-        model.clone(),
-        make_registry(MockProvider::new(responses)),
-        vec![model],
-    );
+    responses
+}
+
+async fn agent_with_mock_tool(mock: MockProvider, config: AgentLoopConfig) -> Agent {
+    let model = test_model();
+    let mut agent = Agent::new(model.clone(), make_registry(mock), vec![model]);
     agent.set_config(config);
     agent
         .add_tool(Arc::new(MockTool::new(
@@ -867,10 +881,6 @@ async fn run_twenty_tool_rounds(
         )))
         .await;
     agent
-        .prompt(vec![ContentBlock::text("keep going")])
-        .await
-        .unwrap();
-    turn_outcome(&agent).await
 }
 
 /// Returns the executed tool-result count, the turn end reason, and the
@@ -926,27 +936,10 @@ async fn test_repeat_guard_off_when_limit_is_none() {
 
 #[tokio::test]
 async fn test_steering_resets_repeat_guard() {
-    let model = test_model();
-    let mut responses: Vec<Vec<AssistantMessageEvent>> = (0..11)
-        .map(|i| tool_call_round(&format!("call_{i}"), "same"))
-        .collect();
-    responses.push(vec![
-        AssistantMessageEvent::text_delta("done"),
-        AssistantMessageEvent::Done {
-            stop_reason: StopReason::Stop,
-            usage: None,
-        },
-    ]);
-    let mock = MockProvider::new(responses);
+    let mock = MockProvider::new(tool_rounds_then_done(11, |_| "same".to_string()));
     // Call 4 is the fifth round; the steer aborts it, so 10 calls execute.
     let (reached, release) = mock.pause_on_call(4);
-    let agent = Arc::new(Agent::new(model.clone(), make_registry(mock), vec![model]));
-    agent
-        .add_tool(Arc::new(MockTool::new(
-            "mock",
-            ToolExecutionMode::Sequential,
-        )))
-        .await;
+    let agent = Arc::new(agent_with_mock_tool(mock, AgentLoopConfig::default()).await);
     let agent_clone = agent.clone();
     let handle = tokio::spawn(async move {
         agent_clone
