@@ -476,6 +476,63 @@ async fn test_agent_ends_turn_as_noop_after_empty_retries() {
     );
 }
 
+fn incomplete_tool_call_round(id: &str) -> Vec<AssistantMessageEvent> {
+    vec![
+        AssistantMessageEvent::ToolCallStart {
+            id: id.into(),
+            name: "mock".into(),
+        },
+        AssistantMessageEvent::tool_call_delta(id, r#"{"input":"#),
+        AssistantMessageEvent::Done {
+            stop_reason: StopReason::ToolUse,
+            usage: None,
+        },
+    ]
+}
+
+#[tokio::test]
+async fn test_incomplete_tool_calls_end_turn_after_retries() {
+    let responses = (0..10)
+        .map(|i| incomplete_tool_call_round(&format!("call_{i}")))
+        .collect();
+    let mock = MockProvider::new(responses);
+    let agent = agent_with_mock_tool(mock, AgentLoopConfig::default()).await;
+    agent.prompt(vec![ContentBlock::text("go")]).await.unwrap();
+
+    let (tool_results, reason, terminated_reasons) = turn_outcome(&agent).await;
+    let assistant_messages = agent
+        .state()
+        .await
+        .messages
+        .iter()
+        .filter(|msg| matches!(msg, Message::Assistant { .. }))
+        .count();
+    assert_eq!(assistant_messages, 3);
+    assert_eq!(tool_results, 0);
+    assert_eq!(reason, Some(TurnEndReason::NoopAfterRetry));
+    assert_eq!(terminated_reasons, ["NoopAfterRetry"]);
+}
+
+#[tokio::test]
+async fn test_good_round_resets_incomplete_tool_call_retries() {
+    let mut responses = vec![
+        incomplete_tool_call_round("bad_0"),
+        incomplete_tool_call_round("bad_1"),
+        tool_call_round("good", "step"),
+        incomplete_tool_call_round("bad_2"),
+        incomplete_tool_call_round("bad_3"),
+    ];
+    responses.extend(tool_rounds_then_done(0, |_| String::new()));
+    let mock = MockProvider::new(responses);
+    let agent = agent_with_mock_tool(mock, AgentLoopConfig::default()).await;
+    agent.prompt(vec![ContentBlock::text("go")]).await.unwrap();
+
+    let (tool_results, reason, terminated_reasons) = turn_outcome(&agent).await;
+    assert_eq!(tool_results, 1);
+    assert_eq!(reason, Some(TurnEndReason::Completed));
+    assert_eq!(terminated_reasons, ["Completed"]);
+}
+
 #[tokio::test]
 async fn test_policy_rejected_tool_call_gets_error_result_and_turn_continues() {
     let model = test_model();
