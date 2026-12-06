@@ -147,7 +147,8 @@ impl Default for ProviderSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentSettings {
     /// Repeating rounds in a row before the turn stops. A round repeats when its
-    /// tool-call set appeared in the last `max_same_tool_call_repeats` rounds.
+    /// tool-call set appeared in the last `max_same_tool_call_repeats` rounds. `0`
+    /// disables the guard.
     #[serde(default = "default_max_same_tool_call_repeats")]
     pub max_same_tool_call_repeats: u32,
     /// Rounds per turn before the turn stops. Every model call is a round, including
@@ -574,7 +575,7 @@ pub fn to_agent_config(tc: &MichiNConfig) -> michin_agent_core::AgentLoopConfig 
     }
 
     michin_agent_core::AgentLoopConfig {
-        max_same_tool_call_repeats: Some(tc.agent.max_same_tool_call_repeats),
+        max_same_tool_call_repeats: Some(tc.agent.max_same_tool_call_repeats).filter(|&n| n > 0),
         max_tool_rounds: tc.agent.max_tool_rounds.filter(|&n| n > 0),
         compaction: michin_agent_core::CompactionConfig {
             enabled: tc.compaction.enabled,

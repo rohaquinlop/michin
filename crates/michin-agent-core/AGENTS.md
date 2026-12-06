@@ -37,7 +37,7 @@ Agent runtime: `Agent` struct, nested loop, tool execution, compaction, command 
 
 **Turn enforcement:** intent flags with bounded one-shot retry per enforcement path.
 
-**Loop guard:** `max_same_tool_call_repeats` (default 6) — aborts inner loop when that many rounds in a row reuse a tool-call set from the last N rounds (exact repeats and short cycles), and ends the turn with `RepeatedToolCalls`.
+**Loop guard:** `max_same_tool_call_repeats` (default 6) — aborts inner loop when that many rounds in a row reuse a tool-call set from the last N rounds (exact repeats and short cycles), and ends the turn with `RepeatedToolCalls`. `None` disables it; the `michin` binary maps `[agent].max_same_tool_call_repeats = 0` to `None`.
 
 **Round budget:** `max_tool_rounds` (default `None`) — ends the turn with `MaxToolRounds`. Every loop iteration counts, including empty-response retries and replays. The `michin` binary sets it from `[agent].max_tool_rounds`, with a default of 500 in print mode and RPC `prompt`.
 
