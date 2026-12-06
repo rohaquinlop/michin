@@ -142,3 +142,18 @@ async fn prompt_exits_non_zero_and_names_limit_at_max_tool_rounds() {
     assert!(stderr.contains("MaxToolRounds"), "stderr: {stderr}");
     assert!(stderr.contains("limit 2 rounds"), "stderr: {stderr}");
 }
+
+#[tokio::test]
+async fn prompt_exits_non_zero_when_repeat_guard_stops_turn() {
+    let bodies = vec![failing_bash_call(1); 3];
+    let output = run_prompt(bodies, Some("[agent]\nmax_same_tool_call_repeats = 1\n")).await;
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "stderr: {stderr}");
+    assert_eq!(
+        stderr.matches("[tool:bash] error").count(),
+        1,
+        "stderr: {stderr}"
+    );
+    assert!(stderr.contains("RepeatedToolCalls"), "stderr: {stderr}");
+}

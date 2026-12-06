@@ -797,11 +797,12 @@ fn tool_call_round(id: &str, input: &str) -> Vec<AssistantMessageEvent> {
 }
 
 /// Runs 20 tool rounds (input chosen per round) and a final answer; returns
-/// the executed tool-result count and the turn end reason.
+/// the executed tool-result count, the turn end reason, and the `reason` of
+/// each `turn_terminated` run event.
 async fn run_twenty_tool_rounds(
     input_for_round: impl Fn(usize) -> String,
     config: AgentLoopConfig,
-) -> (usize, Option<TurnEndReason>) {
+) -> (usize, Option<TurnEndReason>, Vec<String>) {
     let model = test_model();
     let mut responses: Vec<Vec<AssistantMessageEvent>> = (0..20)
         .map(|i| tool_call_round(&format!("call_{i}"), &input_for_round(i)))
@@ -835,12 +836,21 @@ async fn run_twenty_tool_rounds(
         .iter()
         .filter(|msg| matches!(msg, Message::ToolResult { .. }))
         .count();
-    (tool_results, state.last_turn_end_reason)
+    let terminated_reasons = state
+        .last_run_report
+        .as_ref()
+        .expect("run report should exist")
+        .events
+        .iter()
+        .filter(|ev| ev.kind == "turn_terminated")
+        .map(|ev| ev.fields["reason"].clone())
+        .collect();
+    (tool_results, state.last_turn_end_reason, terminated_reasons)
 }
 
 #[tokio::test]
 async fn test_agent_stops_alternating_tool_call_cycle() {
-    let (tool_results, reason) = run_twenty_tool_rounds(
+    let (tool_results, reason, terminated_reasons) = run_twenty_tool_rounds(
         |i| if i % 2 == 0 { "a" } else { "b" }.to_string(),
         AgentLoopConfig::default(),
     )
@@ -849,12 +859,13 @@ async fn test_agent_stops_alternating_tool_call_cycle() {
         tool_results, 7,
         "an A/B cycle must stop once 7 consecutive rounds reuse a recent call set"
     );
-    assert_eq!(reason, Some(TurnEndReason::Completed));
+    assert_eq!(reason, Some(TurnEndReason::RepeatedToolCalls));
+    assert_eq!(terminated_reasons, ["RepeatedToolCalls"]);
 }
 
 #[tokio::test]
 async fn test_agent_stops_at_max_tool_rounds() {
-    let (tool_results, reason) = run_twenty_tool_rounds(
+    let (tool_results, reason, terminated_reasons) = run_twenty_tool_rounds(
         |i| format!("step-{i}"),
         AgentLoopConfig {
             max_tool_rounds: Some(5),
@@ -864,6 +875,7 @@ async fn test_agent_stops_at_max_tool_rounds() {
     .await;
     assert_eq!(tool_results, 5);
     assert_eq!(reason, Some(TurnEndReason::MaxToolRounds));
+    assert_eq!(terminated_reasons, ["MaxToolRounds"]);
 }
 
 #[tokio::test]

@@ -303,13 +303,14 @@ async fn run_single_turn(
                     ("reason".to_string(), "MaxRounds".to_string()),
                 ],
             );
-            state.last_turn_end_reason = Some(TurnEndReason::MaxToolRounds);
-            let _ = event_tx.send(AgentEvent::TurnTerminated {
-                reason: TurnEndReason::MaxToolRounds,
-                details: format!("reached max tool rounds ({max_rounds})"),
-                turn: turn_index,
-                round: tool_round,
-            });
+            terminate_turn(
+                state,
+                event_tx,
+                TurnEndReason::MaxToolRounds,
+                format!("reached max tool rounds ({max_rounds})"),
+                turn_index,
+                tool_round,
+            );
             return Ok(());
         }
 
@@ -587,13 +588,14 @@ async fn run_single_turn(
                             first_sig
                         ),
                     });
-                    state.last_turn_end_reason = Some(TurnEndReason::Completed);
-                    let _ = event_tx.send(AgentEvent::TurnTerminated {
-                        reason: TurnEndReason::Completed,
-                        details: "stopped due to repeated tool calls".to_string(),
-                        turn: turn_index,
-                        round: tool_round,
-                    });
+                    terminate_turn(
+                        state,
+                        event_tx,
+                        TurnEndReason::RepeatedToolCalls,
+                        "stopped due to repeated tool calls".to_string(),
+                        turn_index,
+                        tool_round,
+                    );
                     return Ok(());
                 }
 
